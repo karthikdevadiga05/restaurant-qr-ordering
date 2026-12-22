@@ -14,5 +14,5 @@ module.exports = {
   tableCount: Number(process.env.TABLE_COUNT) || 10,
   // Public base URL baked into table QR codes. If unset, routes fall back
   // to the origin of the incoming request (fine for local testing).
-  baseUrl: (process.env.BASE_URL || '').replace(/\/$/, ''),
+  baseUrl: (process.env.BASE_URL || process.env.RENDER_EXTERNAL_URL || '').replace(/\/$/, ''),
 };
