@@ -9,6 +9,7 @@ const express = require('express');
 const config = require('../config');
 const store = require('../store');
 const auth = require('../auth');
+const { wrap } = require('../http');
 
 const router = express.Router();
 
@@ -19,7 +20,7 @@ router.post('/login', (req, res) => {
     return res.status(401).json({ error: 'Invalid username or password' });
   }
   auth.createSession(res, account);
-  res.json({ ok: true, user: account.user, role: account.role });
+  return res.json({ ok: true, user: account.user, role: account.role });
 });
 
 router.post('/logout', (req, res) => {
@@ -34,8 +35,8 @@ router.get('/me', auth.requireStaff, (req, res) => {
 });
 
 // All tables at a glance. A table is "occupied" while it has unpaid orders.
-router.get('/dashboard', auth.requireAdmin, (req, res) => {
-  const db = store.load();
+router.get('/dashboard', auth.requireAdmin, wrap(async (req, res) => {
+  const db = await store.read();
   const tables = [];
   for (let n = 1; n <= config.tableCount; n += 1) {
     const orders = db.orders.filter((o) => o.table === n && !o.paid);
@@ -46,7 +47,7 @@ router.get('/dashboard', auth.requireAdmin, (req, res) => {
       runningTotal: orders.reduce((s, o) => s + o.total, 0),
     });
   }
-  res.json({ restaurant: config.restaurantName, tables });
-});
+  return res.json({ restaurant: config.restaurantName, tables });
+}));
 
 module.exports = router;

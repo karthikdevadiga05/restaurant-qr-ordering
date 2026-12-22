@@ -18,6 +18,8 @@ services:
         value: kitchen123
       - key: TABLE_SECRET
         value: demo-table-secret-change-me
+      - key: SESSION_SECRET
+        generateValue: true
       - key: RESTAURANT_NAME
         value: Manipal Rasoi
       - key: TABLE_COUNT

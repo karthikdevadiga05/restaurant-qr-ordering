@@ -7,6 +7,7 @@
 const express = require('express');
 const store = require('../store');
 const auth = require('../auth');
+const { wrap } = require('../http');
 
 const router = express.Router();
 
@@ -29,47 +30,47 @@ function validate(dish) {
   return null;
 }
 
-router.post('/menu', auth.requireAdmin, (req, res) => {
-  const db = store.load();
+router.post('/menu', auth.requireAdmin, wrap(async (req, res) => {
   const dish = cleanDish(req.body || {}, { category: 'Menu', description: '', spice: 'None', prepMins: 10, veg: true, soldOut: false });
   const error = validate(dish);
   if (error) return res.status(400).json({ error });
   dish.id = dish.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') +
     '-' + Math.random().toString(36).slice(2, 6);
-  db.menu.push(dish);
-  store.save();
-  res.status(201).json({ dish });
-});
+  await store.mutate((db) => { db.menu.push(dish); });
+  return res.status(201).json({ dish });
+}));
 
-router.put('/menu/:id', auth.requireAdmin, (req, res) => {
-  const db = store.load();
-  const index = db.menu.findIndex((d) => d.id === req.params.id);
-  if (index === -1) return res.status(404).json({ error: 'Dish not found' });
-  const dish = cleanDish(req.body || {}, db.menu[index]);
-  const error = validate(dish);
-  if (error) return res.status(400).json({ error });
-  db.menu[index] = dish;
-  store.save();
-  res.json({ dish });
-});
+router.put('/menu/:id', auth.requireAdmin, wrap(async (req, res) => {
+  const dish = await store.mutate((db) => {
+    const index = db.menu.findIndex((d) => d.id === req.params.id);
+    if (index === -1) throw store.fail(404, 'Dish not found');
+    const updated = cleanDish(req.body || {}, db.menu[index]);
+    const error = validate(updated);
+    if (error) throw store.fail(400, error);
+    db.menu[index] = updated;
+    return updated;
+  });
+  return res.json({ dish });
+}));
 
 // Quick sold-out toggle used by the kitchen during service.
-router.patch('/menu/:id/sold-out', auth.requireAdmin, (req, res) => {
-  const db = store.load();
-  const dish = db.menu.find((d) => d.id === req.params.id);
-  if (!dish) return res.status(404).json({ error: 'Dish not found' });
-  dish.soldOut = req.body && req.body.soldOut !== undefined ? Boolean(req.body.soldOut) : !dish.soldOut;
-  store.save();
-  res.json({ dish });
-});
+router.patch('/menu/:id/sold-out', auth.requireAdmin, wrap(async (req, res) => {
+  const dish = await store.mutate((db) => {
+    const found = db.menu.find((d) => d.id === req.params.id);
+    if (!found) throw store.fail(404, 'Dish not found');
+    found.soldOut = req.body && req.body.soldOut !== undefined ? Boolean(req.body.soldOut) : !found.soldOut;
+    return found;
+  });
+  return res.json({ dish });
+}));
 
-router.delete('/menu/:id', auth.requireAdmin, (req, res) => {
-  const db = store.load();
-  const index = db.menu.findIndex((d) => d.id === req.params.id);
-  if (index === -1) return res.status(404).json({ error: 'Dish not found' });
-  const [removed] = db.menu.splice(index, 1);
-  store.save();
-  res.json({ removed });
-});
+router.delete('/menu/:id', auth.requireAdmin, wrap(async (req, res) => {
+  const removed = await store.mutate((db) => {
+    const index = db.menu.findIndex((d) => d.id === req.params.id);
+    if (index === -1) throw store.fail(404, 'Dish not found');
+    return db.menu.splice(index, 1)[0];
+  });
+  return res.json({ removed });
+}));
 
 module.exports = router;

@@ -76,6 +76,8 @@ Copy `.env.example` or set these in your hosting dashboard:
 | `KITCHEN_USER` | `kitchen` | Kitchen username |
 | `KITCHEN_PASSWORD` | `kitchen123` | Kitchen password — **change in production** |
 | `TABLE_SECRET` | `demo-table-secret-change-me` | Signs table QR links — **change in production**; changing it invalidates printed QR stands (reprint them) |
+| `SESSION_SECRET` | _(derived from `TABLE_SECRET`)_ | Signs staff session cookies — **set a real random value in production**; changing it logs everyone out |
+| `DATABASE_URL` | _(unset = JSON file)_ | Postgres connection string (e.g. Neon). When set, state persists in Postgres — **required on Vercel** |
 | `UPI_ID` | `manipalrasoi@okhdfcbank` | Merchant UPI id printed as payment QR on bills |
 | `RESTAURANT_NAME` | `Manipal Rasoi` | Shown on menu, dashboard and bill |
 | `GST_PERCENT` | `5` | GST added on the bill |
@@ -84,30 +86,60 @@ Copy `.env.example` or set these in your hosting dashboard:
 
 ## Data & persistence
 
-All state (menu, orders, bills) lives in one JSON file, `data/db.json`
-(gitignored, created on first run from the seed menu in `src/menu-data.js`).
-Every route talks only to `src/store.js`, so swapping in a hosted database
-later means rewriting that one file's `load()`/`save()` helpers against
-Postgres/SQLite (Supabase, Neon, Turso, …) with the same signatures — no
-route or frontend changes.
+All state (menu, orders, bills) is one state object managed by
+`src/store.js`, with two backends chosen by environment:
 
-**Caveat:** JSON-file storage needs a persistent disk and a single server
-instance. It works on Render/Railway/a VPS. It does **not** persist on
-serverless platforms with ephemeral filesystems (e.g. Vercel functions) —
-there, swap `src/store.js` for a hosted DB first.
+- **`DATABASE_URL` set (Vercel + Neon):** state lives in Postgres as one
+  JSONB row in a single-row `app_state` table (created and seeded
+  automatically on first request). Every mutation runs in a transaction
+  that locks that row, so concurrent requests on different serverless
+  instances serialise instead of overwriting each other. This is the
+  mode to use anywhere the filesystem is ephemeral.
+- **`DATABASE_URL` unset (local / Railway / a VPS):** state lives in
+  `data/db.json` (gitignored, created on first run from the seed menu in
+  `src/menu-data.js`), loaded into memory and rewritten on every change.
+  Needs a persistent disk and a single server instance.
+
+Sessions are stateless HMAC-signed cookies (`SESSION_SECRET`), so logins
+work across restarts and serverless instances in both modes.
 
 ## Deployment notes
 
+### Free: Vercel + Neon (no card, stays online)
+
+1. Create a free database at [neon.tech](https://neon.tech) and copy its
+   **pooled** connection string (the host containing `-pooler`, ending in
+   `?sslmode=require`).
+2. Push this repo to GitHub, then import it at
+   [vercel.com/new](https://vercel.com/new). No build settings to change:
+   `vercel.json` routes everything to `api/index.js`, which exports the
+   Express app.
+3. In the Vercel project's **Settings → Environment Variables**, set:
+   `DATABASE_URL` (the Neon string), `SESSION_SECRET` and `TABLE_SECRET`
+   (long random values), `ADMIN_PASSWORD`, `KITCHEN_PASSWORD`, `UPI_ID`,
+   `RESTAURANT_NAME`. `BASE_URL` is not needed — the production domain is
+   detected automatically for QR codes.
+4. Deploy, log in at `/admin`, open **Table QR stands**, print, and place
+   one on each table. Reprint if the domain ever changes.
+5. Billing prints through the browser (`window.print`) with 80mm print
+   CSS — connect the thermal printer as the default printer on the
+   counter PC.
+
+Note: Vercel's free Hobby plan is for personal/non-commercial use. It is
+fine for a demo or pilot; a restaurant taking real orders should move to
+a paid plan or a self-hosted server (below) — the same code runs in both.
+
+### Render / Railway / a VPS (JSON-file mode)
+
 1. Push this repo to GitHub.
-2. Create a web service on Render or Railway from the repo:
-   build command `npm install`, start command `npm start`.
+2. Create a web service from the repo: build command `npm install`,
+   start command `npm start`. (Or set `DATABASE_URL` and use Postgres
+   here too.)
 3. Set env vars: `ADMIN_PASSWORD`, `KITCHEN_PASSWORD`, `TABLE_SECRET`,
-   `UPI_ID`, `RESTAURANT_NAME`, and
-   `BASE_URL` to the deployed URL (so printed QR codes point at the real site).
+   `SESSION_SECRET`, `UPI_ID`, `RESTAURANT_NAME`, and `BASE_URL` to the
+   deployed URL (so printed QR codes point at the real site).
 4. Log in at `/admin`, open **Table QR stands**, print, and place one on
    each table. Reprint if `BASE_URL` ever changes.
-5. Billing prints through the browser (`window.print`) with 80mm print CSS —
-   connect the thermal printer as the default printer on the counter PC.
 
 Online card/UPI payment inside the menu (Razorpay etc.) is intentionally not
 included yet: it needs the restaurant's merchant account and KYC. The
@@ -116,7 +148,9 @@ printed bill's UPI QR covers payment with zero setup.
 ## Known limitations (demo scope)
 
 - One admin and one kitchen account (shared per role, not per person).
-- Sessions are in-memory: restarting the server logs staff out.
+- Sessions are stateless signed cookies (12-hour expiry): logout clears
+  the browser cookie, but a copied token stays valid until it expires.
+  Rotating `SESSION_SECRET` invalidates all sessions immediately.
 - Table links are signed, so the table number cannot be edited, but anyone
   holding a photo of a table's QR can still order to that table. For
   production, add a rotating table code or waiter confirmation.

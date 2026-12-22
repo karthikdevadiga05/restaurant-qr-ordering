@@ -2,8 +2,22 @@
 
 // Central configuration. Everything comes from environment variables with
 // demo defaults so the app runs immediately with `npm start`.
-// In production ALWAYS set ADMIN_PASSWORD, KITCHEN_PASSWORD, TABLE_SECRET
-// and UPI_ID to real values.
+// In production ALWAYS set ADMIN_PASSWORD, KITCHEN_PASSWORD, TABLE_SECRET,
+// SESSION_SECRET and UPI_ID to real values.
+
+function publicBaseUrl() {
+  if (process.env.BASE_URL) return process.env.BASE_URL.replace(/\/$/, '');
+  // Vercel: prefer the stable production domain for printed QR codes;
+  // VERCEL_URL is deployment-specific and changes on every deploy.
+  if (process.env.VERCEL_PROJECT_PRODUCTION_URL) {
+    return `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`;
+  }
+  if (process.env.VERCEL_URL) return `https://${process.env.VERCEL_URL}`;
+  if (process.env.RENDER_EXTERNAL_URL) return process.env.RENDER_EXTERNAL_URL.replace(/\/$/, '');
+  return '';
+}
+
+const tableSecret = process.env.TABLE_SECRET || 'demo-table-secret-change-me';
 
 module.exports = {
   port: Number(process.env.PORT) || 3000,
@@ -14,12 +28,21 @@ module.exports = {
   // Secret used to sign per-table QR links so customers cannot change the
   // table number in the URL. Changing it invalidates already-printed QR
   // stands — reprint them from the admin QR tab afterwards.
-  tableSecret: process.env.TABLE_SECRET || 'demo-table-secret-change-me',
+  tableSecret,
+  // Secret used to sign staff session cookies (stateless sessions, so they
+  // work across serverless instances). If unset it is derived from
+  // TABLE_SECRET so local/demo runs work with zero setup; set a real,
+  // separate SESSION_SECRET in production. Changing it logs everyone out.
+  sessionSecret: process.env.SESSION_SECRET || `demo-session-secret:${tableSecret}`,
+  // When set (e.g. a Neon Postgres connection string), state persists in
+  // Postgres instead of the local JSON file — required on Vercel, where
+  // the filesystem is ephemeral. Unset = data/db.json (local/Railway).
+  databaseUrl: process.env.DATABASE_URL || '',
   upiId: process.env.UPI_ID || 'manipalrasoi@okhdfcbank',
   restaurantName: process.env.RESTAURANT_NAME || 'Manipal Rasoi',
   gstPercent: Number(process.env.GST_PERCENT ?? 5),
   tableCount: Number(process.env.TABLE_COUNT) || 10,
   // Public base URL baked into table QR codes. If unset, routes fall back
   // to the origin of the incoming request (fine for local testing).
-  baseUrl: (process.env.BASE_URL || process.env.RENDER_EXTERNAL_URL || '').replace(/\/$/, ''),
+  baseUrl: publicBaseUrl(),
 };

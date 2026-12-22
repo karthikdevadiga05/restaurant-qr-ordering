@@ -9,10 +9,17 @@
 //
 // Configured passwords are hashed with scrypt at startup; login attempts
 // are hashed the same way and compared in constant time, so plain
-// passwords are never stored or compared directly. Sessions are random
-// 32-byte tokens kept server-side in memory (carrying the role), sent to
-// the browser as an HttpOnly cookie. Restarting the server logs everyone
-// out, which is fine for a single-restaurant deployment.
+// passwords are never stored or compared directly.
+//
+// Sessions are stateless signed cookies: base64url(JSON {user, role, exp})
+// + '.' + base64url(HMAC-SHA256(payload, SESSION_SECRET)), sent as an
+// HttpOnly cookie with a 12-hour expiry. No server-side session store, so
+// logins survive restarts and work across serverless instances (Vercel).
+// A tampered payload (e.g. editing role kitchen -> admin), a bad
+// signature, or an expired cookie is treated as logged out. Note the
+// trade-off of stateless sessions: logout clears the browser cookie, but
+// a copied token stays valid until it expires — rotating SESSION_SECRET
+// invalidates every outstanding session immediately.
 
 const crypto = require('crypto');
 const config = require('./config');
@@ -22,8 +29,8 @@ const ACCOUNTS = [
   { user: config.adminUser, role: 'admin', hash: crypto.scryptSync(config.adminPassword, SALT, 64) },
   { user: config.kitchenUser, role: 'kitchen', hash: crypto.scryptSync(config.kitchenPassword, SALT, 64) },
 ];
-const sessions = new Map(); // token -> { user, role, createdAt }
 const COOKIE = 'admin_session';
+const SESSION_SECONDS = 12 * 60 * 60;
 
 // Returns the account ({ user, role }) on success, null on failure.
 function checkCredentials(user, password) {
@@ -40,31 +47,60 @@ function checkCredentials(user, password) {
   return match;
 }
 
+function sign(payloadB64) {
+  return crypto.createHmac('sha256', config.sessionSecret)
+    .update(payloadB64)
+    .digest('base64url');
+}
+
 function createSession(res, account) {
-  const token = crypto.randomBytes(32).toString('hex');
-  sessions.set(token, { user: account.user, role: account.role, createdAt: Date.now() });
+  const payload = Buffer.from(JSON.stringify({
+    user: account.user,
+    role: account.role,
+    exp: Math.floor(Date.now() / 1000) + SESSION_SECONDS,
+  })).toString('base64url');
+  const token = `${payload}.${sign(payload)}`;
   res.setHeader('Set-Cookie',
-    `${COOKIE}=${token}; HttpOnly; Path=/; SameSite=Lax; Max-Age=${12 * 60 * 60}`);
+    `${COOKIE}=${token}; HttpOnly; Path=/; SameSite=Lax; Max-Age=${SESSION_SECONDS}`);
 }
 
 function destroySession(req, res) {
-  const token = readCookie(req);
-  if (token) sessions.delete(token);
   res.setHeader('Set-Cookie', `${COOKIE}=; HttpOnly; Path=/; SameSite=Lax; Max-Age=0`);
 }
 
 function readCookie(req) {
   const header = req.headers.cookie || '';
   for (const part of header.split(';')) {
-    const [k, v] = part.trim().split('=');
-    if (k === COOKIE) return v;
+    const eq = part.indexOf('=');
+    if (eq === -1) continue;
+    if (part.slice(0, eq).trim() === COOKIE) return part.slice(eq + 1).trim();
   }
   return null;
 }
 
 function getSession(req) {
   const token = readCookie(req);
-  return token ? sessions.get(token) || null : null;
+  if (!token) return null;
+  const dot = token.lastIndexOf('.');
+  if (dot <= 0) return null;
+  const payload = token.slice(0, dot);
+  const given = Buffer.from(token.slice(dot + 1));
+  const expected = Buffer.from(sign(payload));
+  if (given.length !== expected.length || !crypto.timingSafeEqual(given, expected)) {
+    return null;
+  }
+  let data;
+  try {
+    data = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'));
+  } catch {
+    return null;
+  }
+  if (!data || typeof data.user !== 'string' ||
+      (data.role !== 'admin' && data.role !== 'kitchen') ||
+      !Number.isFinite(data.exp) || data.exp <= Math.floor(Date.now() / 1000)) {
+    return null;
+  }
+  return { user: data.user, role: data.role };
 }
 
 // Express middleware factory: 401 when nobody is logged in, 403 when the

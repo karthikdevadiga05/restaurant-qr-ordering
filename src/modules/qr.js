@@ -11,6 +11,7 @@ const express = require('express');
 const QRCode = require('qrcode');
 const config = require('../config');
 const auth = require('../auth');
+const { wrap } = require('../http');
 const { validTable } = require('./customer');
 const { tableLink } = require('../table-token');
 
@@ -27,19 +28,19 @@ async function tableQr(req, table) {
 }
 
 // One table's QR (also handy for reprinting a single damaged stand).
-router.get('/qr/:table', auth.requireAdmin, async (req, res) => {
+router.get('/qr/:table', auth.requireAdmin, wrap(async (req, res) => {
   const table = validTable(req.params.table);
   if (!table) return res.status(400).json({ error: 'Invalid table number' });
-  res.json(await tableQr(req, table));
-});
+  return res.json(await tableQr(req, table));
+}));
 
 // All tables, for the printable stands sheet.
-router.get('/qr', auth.requireAdmin, async (req, res) => {
+router.get('/qr', auth.requireAdmin, wrap(async (req, res) => {
   const tables = [];
   for (let n = 1; n <= config.tableCount; n += 1) {
     tables.push(await tableQr(req, n)); // sequential: tiny N, keeps it simple
   }
-  res.json({ restaurant: config.restaurantName, tables });
-});
+  return res.json({ restaurant: config.restaurantName, tables });
+}));
 
 module.exports = router;

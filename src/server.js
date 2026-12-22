@@ -48,9 +48,11 @@ app.use('/api/admin', qr);
 
 app.use('/api', (req, res) => res.status(404).json({ error: 'Not found' }));
 
-store.load(); // seed data/db.json on first run
-
+// No storage IO at import time: on Vercel this module is loaded per cold
+// start and the filesystem is ephemeral. store.read()/mutate() initialise
+// lazily on first request (seeding the JSON file or the Postgres row).
 if (require.main === module) {
+  store.init().catch((err) => console.error('Storage init failed:', err.message));
   app.listen(config.port, () => {
     console.log(`${config.restaurantName} QR ordering running at http://localhost:${config.port}`);
     console.log(`Customer demo: ${tableLink(`http://localhost:${config.port}`, 5)}`);

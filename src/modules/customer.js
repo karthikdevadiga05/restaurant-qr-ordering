@@ -11,6 +11,7 @@ const express = require('express');
 const config = require('../config');
 const store = require('../store');
 const auth = require('../auth');
+const { wrap } = require('../http');
 const { verifyTable, INVALID_LINK_ERROR } = require('../table-token');
 
 const router = express.Router();
@@ -32,60 +33,61 @@ function rejectInvalidLink(res) {
 
 // Public menu. Sold-out dishes are included (shown greyed out) but cannot
 // be ordered — that check is enforced again server-side on POST /orders.
-router.get('/menu', (req, res) => {
+router.get('/menu', wrap(async (req, res) => {
   // Customers need a valid signed table link; logged-in staff (admin menu
   // tab) may read the menu without one.
   if (!signedTable(req.query.table, req.query.sig) && !auth.getSession(req)) {
     return rejectInvalidLink(res);
   }
-  const db = store.load();
-  res.json({ restaurant: config.restaurantName, tableCount: config.tableCount, dishes: db.menu });
-});
+  const db = await store.read();
+  return res.json({ restaurant: config.restaurantName, tableCount: config.tableCount, dishes: db.menu });
+}));
 
 // Place an order. Prices and totals are computed here from the stored menu,
 // never trusted from the client.
-router.post('/orders', (req, res) => {
-  const db = store.load();
+router.post('/orders', wrap(async (req, res) => {
   const table = signedTable(req.body && req.body.table, req.body && req.body.sig);
   if (!table) return rejectInvalidLink(res);
 
   const requested = Array.isArray(req.body.items) ? req.body.items : [];
   if (!requested.length) return res.status(400).json({ error: 'Order has no items' });
+  const note = String(req.body.note || '').slice(0, 200);
 
-  const items = [];
-  for (const line of requested) {
-    const dish = db.menu.find((d) => d.id === line.dishId);
-    const qty = Number(line.qty);
-    if (!dish) return res.status(400).json({ error: `Unknown dish: ${line.dishId}` });
-    if (dish.soldOut) return res.status(400).json({ error: `${dish.name} is sold out` });
-    if (!Number.isInteger(qty) || qty < 1 || qty > 50) {
-      return res.status(400).json({ error: `Invalid quantity for ${dish.name}` });
+  const order = await store.mutate((db) => {
+    const items = [];
+    for (const line of requested) {
+      const dish = db.menu.find((d) => d.id === line.dishId);
+      const qty = Number(line.qty);
+      if (!dish) throw store.fail(400, `Unknown dish: ${line.dishId}`);
+      if (dish.soldOut) throw store.fail(400, `${dish.name} is sold out`);
+      if (!Number.isInteger(qty) || qty < 1 || qty > 50) {
+        throw store.fail(400, `Invalid quantity for ${dish.name}`);
+      }
+      items.push({ dishId: dish.id, name: dish.name, price: dish.price, qty, lineTotal: dish.price * qty });
     }
-    items.push({ dishId: dish.id, name: dish.name, price: dish.price, qty, lineTotal: dish.price * qty });
-  }
-
-  const order = {
-    id: store.nextId('order'),
-    table,
-    items,
-    note: String(req.body.note || '').slice(0, 200),
-    total: items.reduce((sum, i) => sum + i.lineTotal, 0),
-    status: 'new', // new -> accepted -> preparing -> served
-    paid: false,
-    createdAt: new Date().toISOString(),
-  };
-  db.orders.push(order);
-  store.save();
-  res.status(201).json({ order });
-});
+    const placed = {
+      id: store.nextId(db, 'order'),
+      table,
+      items,
+      note,
+      total: items.reduce((sum, i) => sum + i.lineTotal, 0),
+      status: 'new', // new -> accepted -> preparing -> served
+      paid: false,
+      createdAt: new Date().toISOString(),
+    };
+    db.orders.push(placed);
+    return placed;
+  });
+  return res.status(201).json({ order });
+}));
 
 // Live status for one table: all its unpaid orders, oldest first.
-router.get('/order-status', (req, res) => {
-  const db = store.load();
+router.get('/order-status', wrap(async (req, res) => {
   const table = signedTable(req.query.table, req.query.sig);
   if (!table) return rejectInvalidLink(res);
+  const db = await store.read();
   const orders = db.orders.filter((o) => o.table === table && !o.paid);
-  res.json({ table, orders, runningTotal: orders.reduce((s, o) => s + o.total, 0) });
-});
+  return res.json({ table, orders, runningTotal: orders.reduce((s, o) => s + o.total, 0) });
+}));
 
 module.exports = { router, validTable };
