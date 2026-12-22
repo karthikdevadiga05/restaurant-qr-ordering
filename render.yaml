@@ -12,6 +12,12 @@ services:
         value: admin
       - key: ADMIN_PASSWORD
         value: admin123
+      - key: KITCHEN_USER
+        value: kitchen
+      - key: KITCHEN_PASSWORD
+        value: kitchen123
+      - key: TABLE_SECRET
+        value: demo-table-secret-change-me
       - key: RESTAURANT_NAME
         value: Manipal Rasoi
       - key: TABLE_COUNT

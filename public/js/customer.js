@@ -1,9 +1,12 @@
 'use strict';
-// Customer page: table number comes from the QR link (?table=N).
+// Customer page: table number + signature come from the QR link
+// (?table=N&sig=...). The server verifies the signature on every call,
+// so editing the table number in the URL does not work.
 // No login — browse, pick quantities, send to kitchen, watch status.
 
 const params = new URLSearchParams(location.search);
 const table = Number(params.get('table'));
+const sig = params.get('sig') || '';
 const cart = new Map(); // dishId -> qty
 let dishes = [];
 
@@ -20,7 +23,13 @@ function initials(name) {
 }
 
 async function loadMenu() {
-  const res = await fetch('/api/menu');
+  const res = await fetch(`/api/menu?table=${table}&sig=${encodeURIComponent(sig)}`);
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({}));
+    showError(data.error || 'Invalid table link. Please scan the QR code on your table.');
+    $('send').disabled = true;
+    return;
+  }
   const data = await res.json();
   dishes = data.dishes;
   $('restaurant').textContent = data.restaurant;
@@ -94,6 +103,7 @@ async function sendOrder() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         table,
+        sig,
         items: [...cart].map(([dishId, qty]) => ({ dishId, qty })),
         note: $('note').value.trim(),
       }),
@@ -117,7 +127,7 @@ async function sendOrder() {
 }
 
 async function loadStatus() {
-  const res = await fetch(`/api/order-status?table=${table}`);
+  const res = await fetch(`/api/order-status?table=${table}&sig=${encodeURIComponent(sig)}`);
   if (!res.ok) return;
   const data = await res.json();
   $('status-section').hidden = data.orders.length === 0;
@@ -131,8 +141,8 @@ async function loadStatus() {
 }
 
 async function init() {
-  if (!Number.isInteger(table) || table < 1) {
-    showError('This link has no table number. Please scan the QR code on your table.');
+  if (!Number.isInteger(table) || table < 1 || !sig) {
+    showError('Invalid table link. Please scan the QR code on your table.');
     $('send').disabled = true;
     return;
   }

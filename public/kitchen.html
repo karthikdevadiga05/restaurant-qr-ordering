@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kitchen — Restaurant QR Ordering</title>
+<link rel="stylesheet" href="/css/styles.css">
+</head>
+<body>
+<header class="top">
+  <h1 id="restaurant">Kitchen</h1>
+  <button class="ghost small" id="logout" hidden>Log out</button>
+</header>
+<main>
+  <!-- Login: shown only when logged out. Both states start hidden;
+       kitchen.js checks the session and reveals exactly one. -->
+  <form class="login-wrap" id="login-form" hidden>
+    <h2 style="margin:0">Kitchen login</h2>
+    <input id="login-user" placeholder="Username" autocomplete="username" required>
+    <input id="login-pass" type="password" placeholder="Password" autocomplete="current-password" required>
+    <p class="error" id="login-error" hidden></p>
+    <button class="primary" type="submit">Log in</button>
+    <p class="muted" style="margin:0">Admin? <a href="/admin">Open the admin dashboard</a>.</p>
+  </form>
+
+  <section id="app" hidden>
+    <div id="queue"></div>
+  </section>
+</main>
+<script src="/js/kitchen.js"></script>
+</body>
+</html>

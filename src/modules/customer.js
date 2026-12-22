@@ -1,12 +1,17 @@
 'use strict';
 
 // MODULE 1 — Customer ordering (public, no login).
-// The table number arrives in the QR link (/order?table=5) and is sent with
-// every order, so the kitchen always knows which table ordered.
+// The table number arrives in the signed QR link (/order?table=5&sig=...)
+// and is sent with every order, so the kitchen always knows which table
+// ordered. The signature (see src/table-token.js) is verified on every
+// customer API call: editing the table number in the URL, or dropping /
+// forging sig, is rejected, so orders can only land on the scanned table.
 
 const express = require('express');
 const config = require('../config');
 const store = require('../store');
+const auth = require('../auth');
+const { verifyTable, INVALID_LINK_ERROR } = require('../table-token');
 
 const router = express.Router();
 
@@ -15,9 +20,24 @@ function validTable(table) {
   return Number.isInteger(n) && n >= 1 && n <= config.tableCount ? n : null;
 }
 
+// The signed table from a request, or null if the link was tampered with.
+function signedTable(table, sig) {
+  const n = validTable(table);
+  return n && verifyTable(n, sig) ? n : null;
+}
+
+function rejectInvalidLink(res) {
+  return res.status(403).json({ error: INVALID_LINK_ERROR });
+}
+
 // Public menu. Sold-out dishes are included (shown greyed out) but cannot
 // be ordered — that check is enforced again server-side on POST /orders.
 router.get('/menu', (req, res) => {
+  // Customers need a valid signed table link; logged-in staff (admin menu
+  // tab) may read the menu without one.
+  if (!signedTable(req.query.table, req.query.sig) && !auth.getSession(req)) {
+    return rejectInvalidLink(res);
+  }
   const db = store.load();
   res.json({ restaurant: config.restaurantName, tableCount: config.tableCount, dishes: db.menu });
 });
@@ -26,8 +46,8 @@ router.get('/menu', (req, res) => {
 // never trusted from the client.
 router.post('/orders', (req, res) => {
   const db = store.load();
-  const table = validTable(req.body && req.body.table);
-  if (!table) return res.status(400).json({ error: 'Invalid table number' });
+  const table = signedTable(req.body && req.body.table, req.body && req.body.sig);
+  if (!table) return rejectInvalidLink(res);
 
   const requested = Array.isArray(req.body.items) ? req.body.items : [];
   if (!requested.length) return res.status(400).json({ error: 'Order has no items' });
@@ -62,8 +82,8 @@ router.post('/orders', (req, res) => {
 // Live status for one table: all its unpaid orders, oldest first.
 router.get('/order-status', (req, res) => {
   const db = store.load();
-  const table = validTable(req.query.table);
-  if (!table) return res.status(400).json({ error: 'Invalid table number' });
+  const table = signedTable(req.query.table, req.query.sig);
+  if (!table) return rejectInvalidLink(res);
   const orders = db.orders.filter((o) => o.table === table && !o.paid);
   res.json({ table, orders, runningTotal: orders.reduce((s, o) => s + o.total, 0) });
 });

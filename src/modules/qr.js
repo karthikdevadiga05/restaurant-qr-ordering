@@ -1,8 +1,10 @@
 'use strict';
 
 // MODULE 6 — Table QR generator (admin only).
-// Each table's QR encodes {BASE_URL}/order?table=N. Customers scan it with
-// Google Lens or the phone camera and land on the menu for that table.
+// Each table's QR encodes a signed link {BASE_URL}/order?table=N&sig=...
+// Customers scan it with Google Lens or the phone camera and land on the
+// menu for that table; the signature stops anyone editing the table
+// number in the URL to order onto another table.
 // The admin page renders these as printable table stands.
 
 const express = require('express');
@@ -10,6 +12,7 @@ const QRCode = require('qrcode');
 const config = require('../config');
 const auth = require('../auth');
 const { validTable } = require('./customer');
+const { tableLink } = require('../table-token');
 
 const router = express.Router();
 
@@ -18,7 +21,7 @@ function baseUrl(req) {
 }
 
 async function tableQr(req, table) {
-  const url = `${baseUrl(req)}/order?table=${table}`;
+  const url = tableLink(baseUrl(req), table);
   const qrDataUrl = await QRCode.toDataURL(url, { width: 480, margin: 2 });
   return { table, url, qrDataUrl };
 }

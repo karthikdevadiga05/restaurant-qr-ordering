@@ -1,4 +1,7 @@
 * { box-sizing: border-box; }
+/* hidden must beat component display rules (e.g. .login-wrap flex),
+   otherwise the login form stays visible above the dashboard. */
+[hidden] { display: none !important; }
 body { margin: 0; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background: #faf7f2; color: #222; }
 header.top { background: #7c2d12; color: #fff; padding: 14px 18px; display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
 header.top h1 { font-size: 20px; margin: 0; }

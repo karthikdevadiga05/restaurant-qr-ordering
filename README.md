@@ -5,18 +5,24 @@ table QR usually only shows a menu and a waiter still takes the order.
 
 **How it works**
 
-1. Each table has a printed QR stand. The QR encodes a public link with the
-   table number inside it, e.g. `https://your-restaurant.example/order?table=5`.
+1. Each table has a printed QR stand. The QR encodes a signed public link
+   with the table number inside it, e.g.
+   `https://your-restaurant.example/order?table=5&sig=…`. The signature
+   (HMAC keyed by `TABLE_SECRET`) means editing the table number in the
+   URL — or dropping/forging `sig` — is rejected by the server, so orders
+   can only land on the table whose QR was scanned.
 2. The customer scans it with Google Lens or the phone camera. The menu
    opens already knowing the table — no app install, no login.
 3. Dishes show photo-style cards, price, veg/non-veg mark, spice level and a
    clear portion description ("3 pieces of chicken + 1 boiled egg").
 4. The customer picks quantities, adds a note ("less spicy"), and sends the
    order. It lands instantly in the kitchen queue tagged with the table.
-5. Only the admin logs in. The dashboard shows all tables (free/occupied,
-   items, running total), the kitchen moves tickets
-   Accept → Preparing → Served, and billing generates a printable 80mm bill
-   with a UPI payment QR for the exact amount.
+5. Staff log in with one of two roles. **Admin** sees all tables
+   (free/occupied, items, running total), billing (printable 80mm bill
+   with a UPI payment QR for the exact amount), menu management and QR
+   stands. **Kitchen** has its own login at `/kitchen` and sees only the
+   order queue, moving tickets Accept → Preparing → Served; every other
+   staff API returns 403 for the kitchen role.
 
 ## Run it locally
 
@@ -27,16 +33,20 @@ npm start
 
 Then open:
 
-- Customer (Table 5): http://localhost:3000/order?table=5
+- Customer: scan a table QR, or use the signed Table 5 demo link printed
+  in the server startup log (unsigned `/order?table=5` links are rejected)
 - Admin: http://localhost:3000/admin
+- Kitchen: http://localhost:3000/kitchen
 
-### Demo admin credentials
+### Demo staff credentials
 
-| Username | Password   |
-|----------|------------|
-| `admin`  | `admin123` |
+| Role    | Username  | Password     |
+|---------|-----------|--------------|
+| Admin   | `admin`   | `admin123`   |
+| Kitchen | `kitchen` | `kitchen123` |
 
-Change these before any real deployment (see environment variables).
+Change these (and `TABLE_SECRET`) before any real deployment — see
+environment variables.
 
 ## Modules
 
@@ -45,14 +55,14 @@ Code is organised so each module can be reviewed/committed on its own:
 | # | Module | Server | Frontend |
 |---|--------|--------|----------|
 | 1 | Customer ordering | `src/modules/customer.js` | `public/order.html`, `public/js/customer.js` |
-| 2 | Admin login + tables dashboard | `src/modules/admin.js`, `src/auth.js` | `public/admin.html`, `public/js/admin.js` |
-| 3 | Kitchen queue | `src/modules/kitchen.js` | Kitchen tab in admin |
+| 2 | Staff login (admin + kitchen roles) + tables dashboard | `src/modules/admin.js`, `src/auth.js` | `public/admin.html`, `public/js/admin.js` |
+| 3 | Kitchen queue | `src/modules/kitchen.js` | `public/kitchen.html`, `public/js/kitchen.js` + Kitchen tab in admin |
 | 4 | Billing + print + UPI QR | `src/modules/billing.js` | Bill dialog in admin (print CSS in `public/css/styles.css`) |
 | 5 | Menu management | `src/modules/menu.js`, seed in `src/menu-data.js` | Menu tab in admin |
 | 6 | Table QR generator | `src/modules/qr.js` | QR stands tab in admin |
 
 Shared pieces: `src/server.js` (wiring), `src/config.js` (env vars),
-`src/store.js` (persistence).
+`src/store.js` (persistence), `src/table-token.js` (signed table links).
 
 ## Environment variables
 
@@ -63,6 +73,9 @@ Copy `.env.example` or set these in your hosting dashboard:
 | `PORT` | `3000` | Port to listen on |
 | `ADMIN_USER` | `admin` | Admin username |
 | `ADMIN_PASSWORD` | `admin123` | Admin password — **change in production** |
+| `KITCHEN_USER` | `kitchen` | Kitchen username |
+| `KITCHEN_PASSWORD` | `kitchen123` | Kitchen password — **change in production** |
+| `TABLE_SECRET` | `demo-table-secret-change-me` | Signs table QR links — **change in production**; changing it invalidates printed QR stands (reprint them) |
 | `UPI_ID` | `manipalrasoi@okhdfcbank` | Merchant UPI id printed as payment QR on bills |
 | `RESTAURANT_NAME` | `Manipal Rasoi` | Shown on menu, dashboard and bill |
 | `GST_PERCENT` | `5` | GST added on the bill |
@@ -88,7 +101,8 @@ there, swap `src/store.js` for a hosted DB first.
 1. Push this repo to GitHub.
 2. Create a web service on Render or Railway from the repo:
    build command `npm install`, start command `npm start`.
-3. Set env vars: `ADMIN_PASSWORD`, `UPI_ID`, `RESTAURANT_NAME`, and
+3. Set env vars: `ADMIN_PASSWORD`, `KITCHEN_PASSWORD`, `TABLE_SECRET`,
+   `UPI_ID`, `RESTAURANT_NAME`, and
    `BASE_URL` to the deployed URL (so printed QR codes point at the real site).
 4. Log in at `/admin`, open **Table QR stands**, print, and place one on
    each table. Reprint if `BASE_URL` ever changes.
@@ -101,8 +115,9 @@ printed bill's UPI QR covers payment with zero setup.
 
 ## Known limitations (demo scope)
 
-- Single admin account; no per-staff roles yet (kitchen uses the admin login).
-- Sessions are in-memory: restarting the server logs the admin out.
-- Anyone with a table's link can order to that table (e.g. from a photo of
-  the QR). For production, add a rotating table code or waiter confirmation.
+- One admin and one kitchen account (shared per role, not per person).
+- Sessions are in-memory: restarting the server logs staff out.
+- Table links are signed, so the table number cannot be edited, but anyone
+  holding a photo of a table's QR can still order to that table. For
+  production, add a rotating table code or waiter confirmation.
 - No inventory, table reservations, or multi-restaurant support.

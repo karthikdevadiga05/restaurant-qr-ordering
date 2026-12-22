@@ -23,6 +23,7 @@ async function api(path, options = {}) {
 async function tryEnter() {
   try {
     const me = await api('/api/admin/me');
+    if (me.role !== 'admin') { location.href = '/kitchen'; return; }
     $('restaurant').textContent = `${me.restaurant} — Admin`;
     $('login-form').hidden = true;
     $('app').hidden = false;

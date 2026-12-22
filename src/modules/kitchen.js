@@ -3,7 +3,8 @@
 // MODULE 3 — Kitchen queue.
 // New orders land here with table number, items, note and time. The kitchen
 // moves each ticket Accept -> Preparing -> Served; the customer's status
-// page polls /api/order-status and reflects every change.
+// page polls /api/order-status and reflects every change. Both the kitchen
+// login and the admin login may use this module; kitchen gets nothing else.
 
 const express = require('express');
 const store = require('../store');
@@ -14,7 +15,7 @@ const router = express.Router();
 const FLOW = { new: 'accepted', accepted: 'preparing', preparing: 'served' };
 
 // Active tickets (not yet served), oldest first so the kitchen works FIFO.
-router.get('/kitchen', auth.requireAdmin, (req, res) => {
+router.get('/kitchen', auth.requireKitchen, (req, res) => {
   const db = store.load();
   const queue = db.orders
     .filter((o) => !o.paid && o.status !== 'served')
@@ -27,7 +28,7 @@ router.get('/kitchen', auth.requireAdmin, (req, res) => {
 
 // Advance a ticket one step, or set an explicit next status. Skipping or
 // going backwards is rejected so statuses stay trustworthy.
-router.patch('/orders/:id/status', auth.requireAdmin, (req, res) => {
+router.patch('/orders/:id/status', auth.requireKitchen, (req, res) => {
   const db = store.load();
   const order = db.orders.find((o) => o.id === Number(req.params.id));
   if (!order) return res.status(404).json({ error: 'Order not found' });
