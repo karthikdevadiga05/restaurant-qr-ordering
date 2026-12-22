@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Order — scan, select, send</title>
+<link rel="stylesheet" href="/css/styles.css">
+</head>
+<body>
+<header class="top">
+  <h1 id="restaurant">Menu</h1>
+  <span class="badge" id="table-badge">Table ?</span>
+</header>
+<main>
+  <p class="error" id="error" hidden></p>
+
+  <section id="status-section" hidden>
+    <h2 class="cat">Your orders</h2>
+    <div id="status-list"></div>
+    <p class="muted">Want more? Add items below and send another order — it goes to the same table.</p>
+  </section>
+
+  <div id="menu"></div>
+
+  <div class="cartbar">
+    <div class="row"><strong id="cart-summary">Cart is empty</strong><span class="price" id="cart-total"></span></div>
+    <textarea id="note" rows="2" maxlength="200" placeholder="Special note for the kitchen (e.g. less spicy, no onion)"></textarea>
+    <button class="primary" id="send" disabled>Send order to kitchen</button>
+  </div>
+</main>
+<script src="/js/customer.js"></script>
+</body>
+</html>

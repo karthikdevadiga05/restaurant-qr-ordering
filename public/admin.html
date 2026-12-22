@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Admin — Restaurant QR Ordering</title>
+<link rel="stylesheet" href="/css/styles.css">
+</head>
+<body>
+<header class="top">
+  <h1 id="restaurant">Admin</h1>
+  <button class="ghost small" id="logout" hidden>Log out</button>
+</header>
+<main>
+  <!-- Login: only admin logs in; customers never see this page. -->
+  <form class="login-wrap" id="login-form">
+    <h2 style="margin:0">Admin login</h2>
+    <input id="login-user" placeholder="Username" autocomplete="username" required>
+    <input id="login-pass" type="password" placeholder="Password" autocomplete="current-password" required>
+    <p class="error" id="login-error" hidden></p>
+    <button class="primary" type="submit">Log in</button>
+  </form>
+
+  <section id="app" hidden>
+    <nav class="tabs">
+      <button data-tab="dashboard" class="active">Tables dashboard</button>
+      <button data-tab="kitchen">Kitchen queue</button>
+      <button data-tab="menu">Menu</button>
+      <button data-tab="qr">Table QR stands</button>
+    </nav>
+    <div id="tab-dashboard"></div>
+    <div id="tab-kitchen" hidden></div>
+    <div id="tab-menu" hidden></div>
+    <div id="tab-qr" hidden></div>
+  </section>
+</main>
+
+<dialog id="bill-dialog">
+  <div id="print-area"></div>
+  <div class="row" style="margin-top:16px">
+    <button class="ghost" id="bill-close">Close</button>
+    <button class="ghost" id="bill-print">Print bill</button>
+    <button class="primary" id="bill-paid">Mark paid</button>
+  </div>
+</dialog>
+
+<script src="/js/admin.js"></script>
+</body>
+</html>
