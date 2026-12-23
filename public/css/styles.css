@@ -46,6 +46,11 @@ textarea, input, select { width: 100%; padding: 10px; border: 1px solid #d6c9b8;
 .qr-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 16px; }
 .qr-stand { background: #fff; border: 2px dashed #cbb89d; border-radius: 14px; padding: 18px; text-align: center; }
 .qr-stand img { width: 180px; height: 180px; }
+.demo-qr { background: #fff; border: 2px dashed #cbb89d; border-radius: 14px; padding: 20px; margin: 20px auto; max-width: 440px; text-align: center; }
+.demo-qr h2 { margin: 0 0 14px; font-size: 19px; color: #7c2d12; }
+.demo-qr img { width: 240px; height: 240px; max-width: 80vw; max-height: 80vw; display: block; margin: 0 auto; }
+.demo-qr-caption { margin: 14px 0 6px; font-size: 15px; }
+.demo-qr .muted { margin: 0; line-height: 1.45; }
 .menu-row { display: flex; justify-content: space-between; align-items: center; gap: 10px; background: #fff; border: 1px solid #e7ded2; border-radius: 10px; padding: 10px 14px; margin-bottom: 8px; flex-wrap: wrap; }
 form.dish-form { background: #fff; border: 1px solid #e7ded2; border-radius: 12px; padding: 16px; display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 18px; }
 form.dish-form .full { grid-column: 1 / -1; }

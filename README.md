@@ -33,8 +33,10 @@ npm start
 
 Then open:
 
-- Customer: scan a table QR, or use the signed Table 5 demo link printed
-  in the server startup log (unsigned `/order?table=5` links are rejected)
+- Customer: scan a table QR, scan the demo Table 5 QR shown on the home
+  page (`/api/demo-qr.png`, fixed demo table only), or use the signed
+  Table 5 demo link printed in the server startup log (unsigned
+  `/order?table=5` links are rejected)
 - Admin: http://localhost:3000/admin
 - Kitchen: http://localhost:3000/kitchen
 

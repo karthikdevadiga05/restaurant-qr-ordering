@@ -10,8 +10,28 @@
 <header class="top"><h1>Restaurant QR Ordering</h1></header>
 <main>
   <p>Customers: scan the QR code on your table — it opens the menu for your table, no app or login needed.</p>
+
+  <section class="demo-qr" aria-labelledby="demo-qr-heading">
+    <h2 id="demo-qr-heading">Scan to try ordering</h2>
+    <a id="demo-qr-link" href="#" aria-label="Open the demo table menu">
+      <img src="/api/demo-qr.png" width="240" height="240"
+           alt="QR code for demo Table 5 — scan to open its menu and try ordering">
+    </a>
+    <p class="demo-qr-caption"><strong>Demo Table 5</strong> — scan with your phone camera or Google Lens.</p>
+    <p class="muted">Already on your phone? Tap the QR code to open the demo menu.
+      In a real restaurant, each table has its own printed QR code — this public
+      one is only for trying the demo.</p>
+  </section>
+
   <p>Restaurant staff: <a href="/admin">admin dashboard</a> · <a href="/kitchen">kitchen queue</a>.</p>
   <p class="muted">Table links are signed, so a customer menu only opens from that table's QR code — print the stands from the admin dashboard's Table QR tab.</p>
 </main>
+<script>
+  // Point the QR's tap target at the same signed demo link it encodes.
+  fetch('/api/demo-table')
+    .then((r) => r.json())
+    .then(({ url }) => { document.getElementById('demo-qr-link').href = url; })
+    .catch(() => { /* QR image still scans fine without the tap target */ });
+</script>
 </body>
 </html>

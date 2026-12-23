@@ -1,6 +1,6 @@
 'use strict';
 
-// MODULE 6 — Table QR generator (admin only).
+// MODULE 6 — Table QR generator (admin stands + public demo QR).
 // Each table's QR encodes a signed link {BASE_URL}/order?table=N&sig=...
 // Customers scan it with Google Lens or the phone camera and land on the
 // menu for that table; the signature stops anyone editing the table
@@ -43,4 +43,32 @@ router.get('/qr', auth.requireAdmin, wrap(async (req, res) => {
   return res.json({ restaurant: config.restaurantName, tables });
 }));
 
-module.exports = router;
+// Public demo QR for the home page: anyone can scan it and try ordering.
+// Deliberately fixed to ONE demo table and ignores any table parameter,
+// so it can never mint signed links for other tables. In a real
+// restaurant each table keeps its own printed QR (admin module above);
+// this public one exists only so visitors can try the flow.
+const DEMO_TABLE = 5;
+const publicRouter = express.Router();
+
+function demoUrl(req) {
+  return tableLink(baseUrl(req), DEMO_TABLE);
+}
+
+// The signed demo link itself (home page uses it as the QR's tap target
+// for visitors who are already on their phone).
+publicRouter.get('/demo-table', (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  return res.json({ table: DEMO_TABLE, url: demoUrl(req) });
+});
+
+// Scannable PNG of the same signed link, generated per request so the
+// signature is always valid for the current origin/base and secret.
+publicRouter.get('/demo-qr.png', wrap(async (req, res) => {
+  const png = await QRCode.toBuffer(demoUrl(req), { width: 520, margin: 2 });
+  res.set('Content-Type', 'image/png');
+  res.set('Cache-Control', 'no-store');
+  return res.send(png);
+}));
+
+module.exports = { adminRouter: router, publicRouter, DEMO_TABLE };

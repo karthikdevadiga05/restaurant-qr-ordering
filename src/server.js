@@ -33,6 +33,8 @@ app.get('/', (req, res) => res.sendFile(path.join(publicDir, 'index.html')));
 
 app.use(express.static(publicDir));
 
+// Public demo-table QR for the home page (fixed demo table only).
+app.use('/api', qr.publicRouter);
 // Public customer API (menu, place order, order status).
 app.use('/api', customer.router);
 // Staff API: login is open, everything else is gated by role inside each
@@ -44,7 +46,7 @@ app.use('/api/staff', kitchen);
 app.use('/api/admin', kitchen);
 app.use('/api/admin', billing);
 app.use('/api/admin', menu);
-app.use('/api/admin', qr);
+app.use('/api/admin', qr.adminRouter);
 
 app.use('/api', (req, res) => res.status(404).json({ error: 'Not found' }));
 
