@@ -38,6 +38,14 @@ module.exports = {
   // Postgres instead of the local JSON file — required on Vercel, where
   // the filesystem is ephemeral. Unset = data/db.json (local/Railway).
   databaseUrl: process.env.DATABASE_URL || '',
+  // JSON-file location override (tests); unset = data/db.json.
+  dbPath: process.env.DB_PATH || '',
+  // Public demo Table 5 QR on the home page. Loading it auto-opens the
+  // demo table's session so visitors can always try ordering. Set
+  // DEMO_QR_ENABLED=false in a real restaurant, where every table —
+  // including Table 5 — should only open from the admin dashboard.
+  demoQrEnabled: !['false', '0', 'no'].includes(
+    String(process.env.DEMO_QR_ENABLED || 'true').toLowerCase()),
   upiId: process.env.UPI_ID || 'manipalrasoi@okhdfcbank',
   restaurantName: process.env.RESTAURANT_NAME || 'Manipal Rasoi',
   gstPercent: Number(process.env.GST_PERCENT ?? 5),

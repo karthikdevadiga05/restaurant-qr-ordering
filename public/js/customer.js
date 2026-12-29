@@ -3,15 +3,38 @@
 // (?table=N&sig=...). The server verifies the signature on every call,
 // so editing the table number in the URL does not work.
 // No login — browse, pick quantities, send to kitchen, watch status.
+// Ordering also needs the table's session open (staff open it; paying
+// the bill closes it). When closed this page shows "Session ended" and
+// the 5s status poll flips it back to the menu once a waiter reopens.
 
 const params = new URLSearchParams(location.search);
 const table = Number(params.get('table'));
 const sig = params.get('sig') || '';
 const cart = new Map(); // dishId -> qty
 let dishes = [];
+let sessionOpen = null; // null = not known yet
 
 const $ = (id) => document.getElementById(id);
 const inr = (n) => '₹' + n.toLocaleString('en-IN');
+
+function applySession(open) {
+  if (typeof open !== 'boolean' || open === sessionOpen) return;
+  const wasOpen = sessionOpen;
+  sessionOpen = open;
+  $('session-ended').hidden = open;
+  $('menu').hidden = !open;
+  $('cartbar').hidden = !open;
+  if (!open && wasOpen) {
+    // Session closed under us (bill paid): drop any unsent cart so a
+    // reopened table starts clean.
+    cart.clear();
+    for (const d of dishes) {
+      const el = document.getElementById('qty-' + d.id);
+      if (el) el.textContent = '0';
+    }
+  }
+  renderCart();
+}
 
 function showError(msg) {
   $('error').textContent = msg;
@@ -31,6 +54,7 @@ async function loadMenu() {
     return;
   }
   const data = await res.json();
+  applySession(data.sessionOpen);
   dishes = data.dishes;
   $('restaurant').textContent = data.restaurant;
   document.title = `${data.restaurant} — Table ${table}`;
@@ -90,7 +114,7 @@ function renderCart() {
   }
   $('cart-summary').textContent = count ? `${count} item${count > 1 ? 's' : ''} selected` : 'Cart is empty';
   $('cart-total').textContent = count ? inr(total) : '';
-  $('send').disabled = count === 0;
+  $('send').disabled = count === 0 || sessionOpen === false;
 }
 
 async function sendOrder() {
@@ -120,6 +144,9 @@ async function sendOrder() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   } catch (err) {
     showError(err.message);
+    // 409 = session closed between loading the menu and sending;
+    // refresh status so the page flips to "Session ended".
+    loadStatus();
   } finally {
     $('send').textContent = 'Send order to kitchen';
     renderCart();
@@ -130,6 +157,7 @@ async function loadStatus() {
   const res = await fetch(`/api/order-status?table=${table}&sig=${encodeURIComponent(sig)}`);
   if (!res.ok) return;
   const data = await res.json();
+  applySession(data.sessionOpen);
   $('status-section').hidden = data.orders.length === 0;
   $('status-list').innerHTML = data.orders.map((o) => `
     <div class="order-box">

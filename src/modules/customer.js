@@ -6,6 +6,10 @@
 // ordered. The signature (see src/table-token.js) is verified on every
 // customer API call: editing the table number in the URL, or dropping /
 // forging sig, is rejected, so orders can only land on the scanned table.
+// On top of that, the table's session must be open (staff open it from
+// the admin dashboard; paying the bill closes it — see
+// src/table-sessions.js), so a link kept or photographed by a previous
+// guest stops working once their bill is paid.
 
 const express = require('express');
 const config = require('../config');
@@ -13,6 +17,7 @@ const store = require('../store');
 const auth = require('../auth');
 const { wrap } = require('../http');
 const { verifyTable, INVALID_LINK_ERROR } = require('../table-token');
+const tableSessions = require('../table-sessions');
 
 const router = express.Router();
 
@@ -36,11 +41,20 @@ function rejectInvalidLink(res) {
 router.get('/menu', wrap(async (req, res) => {
   // Customers need a valid signed table link; logged-in staff (admin menu
   // tab) may read the menu without one.
-  if (!signedTable(req.query.table, req.query.sig) && !auth.getSession(req)) {
+  const table = signedTable(req.query.table, req.query.sig);
+  if (!table && !auth.getSession(req)) {
     return rejectInvalidLink(res);
   }
   const db = await store.read();
-  return res.json({ restaurant: config.restaurantName, tableCount: config.tableCount, dishes: db.menu });
+  return res.json({
+    restaurant: config.restaurantName,
+    tableCount: config.tableCount,
+    dishes: db.menu,
+    // Lets the customer page show "Session ended" instead of a menu
+    // that cannot order. Null for staff reading the menu tab.
+    table,
+    sessionOpen: table ? tableSessions.isOpen(db, table) : null,
+  });
 }));
 
 // Place an order. Prices and totals are computed here from the stored menu,
@@ -54,6 +68,12 @@ router.post('/orders', wrap(async (req, res) => {
   const note = String(req.body.note || '').slice(0, 200);
 
   const order = await store.mutate((db) => {
+    // Checked inside the mutation so it is atomic with order creation:
+    // a payment closing the session and an order racing it serialise,
+    // and whichever lands second sees the other's result.
+    if (!tableSessions.isOpen(db, table)) {
+      throw store.fail(409, tableSessions.SESSION_CLOSED_ERROR);
+    }
     const items = [];
     for (const line of requested) {
       const dish = db.menu.find((d) => d.id === line.dishId);
@@ -73,6 +93,7 @@ router.post('/orders', wrap(async (req, res) => {
       total: items.reduce((sum, i) => sum + i.lineTotal, 0),
       status: 'new', // new -> accepted -> preparing -> served
       paid: false,
+      tableSessionId: tableSessions.get(db, table).id,
       createdAt: new Date().toISOString(),
     };
     db.orders.push(placed);
@@ -87,7 +108,14 @@ router.get('/order-status', wrap(async (req, res) => {
   if (!table) return rejectInvalidLink(res);
   const db = await store.read();
   const orders = db.orders.filter((o) => o.table === table && !o.paid);
-  return res.json({ table, orders, runningTotal: orders.reduce((s, o) => s + o.total, 0) });
+  return res.json({
+    table,
+    orders,
+    runningTotal: orders.reduce((s, o) => s + o.total, 0),
+    // Polled every 5s by the customer page: flips it to "Session ended"
+    // after payment, and back to the menu when a waiter reopens.
+    sessionOpen: tableSessions.isOpen(db, table),
+  });
 }));
 
 module.exports = { router, validTable };

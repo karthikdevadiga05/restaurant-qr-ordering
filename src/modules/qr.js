@@ -14,6 +14,8 @@ const auth = require('../auth');
 const { wrap } = require('../http');
 const { validTable } = require('./customer');
 const { tableLink } = require('../table-token');
+const store = require('../store');
+const tableSessions = require('../table-sessions');
 
 const router = express.Router();
 
@@ -48,6 +50,14 @@ router.get('/qr', auth.requireAdmin, wrap(async (req, res) => {
 // so it can never mint signed links for other tables. In a real
 // restaurant each table keeps its own printed QR (admin module above);
 // this public one exists only so visitors can try the flow.
+//
+// Demo table vs table sessions: loading the demo QR/link auto-opens the
+// demo table's session, so the public demo keeps working after a demo
+// bill is paid and the session auto-closes — the next visitor who loads
+// the home page reopens it. A previous guest reopening only their old
+// order link (without the home page) still sees "Session ended". In a
+// real restaurant set DEMO_QR_ENABLED=false: these endpoints then 404
+// and Table 5 opens only from the admin dashboard like every table.
 const DEMO_TABLE = 5;
 const publicRouter = express.Router();
 
@@ -55,16 +65,24 @@ function demoUrl(req) {
   return tableLink(baseUrl(req), DEMO_TABLE);
 }
 
+async function openDemoSession() {
+  await store.mutate((db) => tableSessions.open(db, DEMO_TABLE));
+}
+
 // The signed demo link itself (home page uses it as the QR's tap target
 // for visitors who are already on their phone).
-publicRouter.get('/demo-table', (req, res) => {
+publicRouter.get('/demo-table', wrap(async (req, res) => {
+  if (!config.demoQrEnabled) return res.status(404).json({ error: 'Not found' });
+  await openDemoSession();
   res.set('Cache-Control', 'no-store');
   return res.json({ table: DEMO_TABLE, url: demoUrl(req) });
-});
+}));
 
 // Scannable PNG of the same signed link, generated per request so the
 // signature is always valid for the current origin/base and secret.
 publicRouter.get('/demo-qr.png', wrap(async (req, res) => {
+  if (!config.demoQrEnabled) return res.status(404).json({ error: 'Not found' });
+  await openDemoSession();
   const png = await QRCode.toBuffer(demoUrl(req), { width: 520, margin: 2 });
   res.set('Content-Type', 'image/png');
   res.set('Cache-Control', 'no-store');

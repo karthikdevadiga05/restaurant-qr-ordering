@@ -3,7 +3,9 @@
 // MODULE 4 — Billing + payment.
 // Admin generates a bill for a table from all its unpaid orders, prints it
 // (80mm thermal layout in the frontend), and the printed bill carries a UPI
-// QR with the exact amount pre-filled. Marking the bill paid frees the table.
+// QR with the exact amount pre-filled. Marking the bill paid frees the
+// table and closes its ordering session, so the guests' link (or a photo
+// of the QR) cannot place another order afterwards.
 
 const express = require('express');
 const QRCode = require('qrcode');
@@ -12,6 +14,7 @@ const store = require('../store');
 const auth = require('../auth');
 const { wrap } = require('../http');
 const { validTable } = require('./customer');
+const tableSessions = require('../table-sessions');
 
 const router = express.Router();
 
@@ -52,6 +55,7 @@ router.post('/tables/:table/bill', auth.requireAdmin, wrap(async (req, res) => {
       gst,
       total,
       paid: false,
+      tableSessionId: tableSessions.get(db, table).id,
       createdAt: new Date().toISOString(),
     };
     db.bills.push(created);
@@ -67,7 +71,10 @@ router.post('/tables/:table/bill', auth.requireAdmin, wrap(async (req, res) => {
   return res.status(201).json({ bill, restaurant: config.restaurantName, upiId: config.upiId, upiLink, upiQrDataUrl });
 }));
 
-// Mark a bill paid: its orders become paid and the table shows free again.
+// Mark a bill paid: its orders become paid, the table shows free again,
+// and its session closes — unless newer unpaid orders were placed after
+// this bill was generated, in which case the guests are clearly still
+// ordering and the session stays open for the next bill.
 router.post('/bills/:id/pay', auth.requireAdmin, wrap(async (req, res) => {
   const id = Number(req.params.id);
   const method = String((req.body && req.body.method) || 'UPI').slice(0, 30);
@@ -81,6 +88,8 @@ router.post('/bills/:id/pay', auth.requireAdmin, wrap(async (req, res) => {
     for (const order of db.orders) {
       if (found.orderIds.includes(order.id)) order.paid = true;
     }
+    const stillUnpaid = db.orders.some((o) => o.table === found.table && !o.paid);
+    if (!stillUnpaid) tableSessions.close(db, found.table);
     return found;
   });
   return res.json({ bill });

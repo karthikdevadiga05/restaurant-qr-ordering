@@ -20,9 +20,15 @@
     <p class="muted">Want more? Add items below and send another order — it goes to the same table.</p>
   </section>
 
+  <section id="session-ended" hidden>
+    <h2 class="cat">Session ended</h2>
+    <p>Please ask a waiter to open your table. Once it is open, this
+       page will show the menu automatically — no need to scan again.</p>
+  </section>
+
   <div id="menu"></div>
 
-  <div class="cartbar">
+  <div class="cartbar" id="cartbar">
     <div class="row"><strong id="cart-summary">Cart is empty</strong><span class="price" id="cart-total"></span></div>
     <textarea id="note" rows="2" maxlength="200" placeholder="Special note for the kitchen (e.g. less spicy, no onion)"></textarea>
     <button class="primary" id="send" disabled>Send order to kitchen</button>

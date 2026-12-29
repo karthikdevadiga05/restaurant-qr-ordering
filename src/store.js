@@ -29,8 +29,10 @@ const fs = require('fs');
 const path = require('path');
 const config = require('./config');
 const seedMenu = require('./menu-data');
+const tableSessions = require('./table-sessions');
 
-const DB_PATH = path.join(__dirname, '..', 'data', 'db.json');
+// DB_PATH override exists mainly so tests can run against a temp file.
+const DB_PATH = config.dbPath || path.join(__dirname, '..', 'data', 'db.json');
 const USE_PG = Boolean(config.databaseUrl);
 
 function seedDb() {
@@ -39,7 +41,10 @@ function seedDb() {
     menu: JSON.parse(JSON.stringify(seedMenu)),
     orders: [],
     bills: [],
-    seq: { order: 0, bill: 0 },
+    // All tables start closed; staff open a table when guests sit down.
+    // (The public demo table is the one exception — see modules/qr.js.)
+    tableSessions: {},
+    seq: { order: 0, bill: 0, tableSession: 0 },
   };
 }
 
@@ -49,9 +54,14 @@ function normalize(db) {
   if (!Array.isArray(d.menu)) d.menu = seedDb().menu;
   if (!Array.isArray(d.orders)) d.orders = [];
   if (!Array.isArray(d.bills)) d.bills = [];
-  if (!d.seq || typeof d.seq !== 'object') d.seq = { order: 0, bill: 0 };
+  if (!d.seq || typeof d.seq !== 'object') d.seq = { order: 0, bill: 0, tableSession: 0 };
   if (!Number.isInteger(d.seq.order)) d.seq.order = 0;
   if (!Number.isInteger(d.seq.bill)) d.seq.bill = 0;
+  // Migration for state saved before table sessions existed: tables
+  // with unpaid orders become open sessions, the rest closed. Runs on
+  // every read/mutate but only fills gaps, so it is a no-op once the
+  // upgraded state has been persisted by the next mutation.
+  tableSessions.ensure(d, config.tableCount);
   return d;
 }
 

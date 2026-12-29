@@ -11,16 +11,27 @@ table QR usually only shows a menu and a waiter still takes the order.
    (HMAC keyed by `TABLE_SECRET`) means editing the table number in the
    URL — or dropping/forging `sig` — is rejected by the server, so orders
    can only land on the table whose QR was scanned.
-2. The customer scans it with Google Lens or the phone camera. The menu
-   opens already knowing the table — no app install, no login.
+2. When guests sit down, staff tap **Open Table** for that table on the
+   admin dashboard. The customer scans the QR with Google Lens or the
+   phone camera; the menu opens already knowing the table — no app
+   install, no login. Ordering only works while the table's session is
+   open: if it is closed, the page shows "Session ended — please ask a
+   waiter to open your table" and updates itself once staff open it.
 3. Dishes show photo-style cards, price, veg/non-veg mark, spice level and a
    clear portion description ("3 pieces of chicken + 1 boiled egg").
 4. The customer picks quantities, adds a note ("less spicy"), and sends the
    order. It lands instantly in the kitchen queue tagged with the table.
 5. Staff log in with one of two roles. **Admin** sees all tables
-   (free/occupied, items, running total), billing (printable 80mm bill
-   with a UPI payment QR for the exact amount), menu management and QR
-   stands. **Kitchen** has its own login at `/kitchen` and sees only the
+   (session open/closed, free/occupied, items, running total) with
+   **Open Table** / **Close session** controls, billing (printable 80mm
+   bill with a UPI payment QR for the exact amount), menu management and
+   QR stands. Marking a bill paid closes the table's session
+   automatically, so a previous guest reopening the same link — or
+   ordering from a photo of the QR — cannot order again until staff
+   open the table for the next guests. The printed QR never changes,
+   so stands are not reprinted. (If newer unpaid orders were placed
+   after a bill was generated, paying that bill leaves the session
+   open for the next bill.) **Kitchen** has its own login at `/kitchen` and sees only the
    order queue, moving tickets Accept → Preparing → Served; every other
    staff API returns 403 for the kitchen role.
 
@@ -33,10 +44,15 @@ npm start
 
 Then open:
 
-- Customer: scan a table QR, scan the demo Table 5 QR shown on the home
-  page (`/api/demo-qr.png`, fixed demo table only), or use the signed
-  Table 5 demo link printed in the server startup log (unsigned
-  `/order?table=5` links are rejected)
+- Customer: scan a table QR (staff must have opened that table first),
+  scan the demo Table 5 QR shown on the home page (`/api/demo-qr.png`,
+  fixed demo table only), or use the signed Table 5 demo link printed
+  in the server startup log (unsigned `/order?table=5` links are
+  rejected). The demo table is the one exception to staff-opened
+  sessions: loading the home-page demo QR/link auto-opens Table 5, so
+  the public demo keeps working after a demo bill is paid. Set
+  `DEMO_QR_ENABLED=false` in a real restaurant so Table 5 also opens
+  only from the admin dashboard.
 - Admin: http://localhost:3000/admin
 - Kitchen: http://localhost:3000/kitchen
 
@@ -85,10 +101,11 @@ Copy `.env.example` or set these in your hosting dashboard:
 | `GST_PERCENT` | `5` | GST added on the bill |
 | `TABLE_COUNT` | `10` | Number of tables |
 | `BASE_URL` | _(request origin)_ | Public URL baked into table QR codes, e.g. `https://your-restaurant.onrender.com` |
+| `DEMO_QR_ENABLED` | `true` | Public demo Table 5 QR on the home page (auto-opens the demo session). Set `false` in a real restaurant |
 
 ## Data & persistence
 
-All state (menu, orders, bills) is one state object managed by
+All state (menu, orders, bills, table sessions) is one state object managed by
 `src/store.js`, with two backends chosen by environment:
 
 - **`DATABASE_URL` set (Vercel + Neon):** state lives in Postgres as one
@@ -102,8 +119,15 @@ All state (menu, orders, bills) is one state object managed by
   `src/menu-data.js`), loaded into memory and rewritten on every change.
   Needs a persistent disk and a single server instance.
 
-Sessions are stateless HMAC-signed cookies (`SESSION_SECRET`), so logins
-work across restarts and serverless instances in both modes.
+Staff login sessions are stateless HMAC-signed cookies
+(`SESSION_SECRET`), so logins work across restarts and serverless
+instances in both modes. Table sessions are part of the state object;
+state saved before they existed migrates automatically on first read
+(tables with unpaid orders start open, the rest closed), in both the
+JSON-file and Postgres backends — no manual migration step.
+
+Run the table-session tests (migration, pay-closes, reopen, tampered
+link, role checks) with `npm test`; they use a throwaway temp DB.
 
 ## Deployment notes
 
@@ -153,7 +177,11 @@ printed bill's UPI QR covers payment with zero setup.
 - Sessions are stateless signed cookies (12-hour expiry): logout clears
   the browser cookie, but a copied token stays valid until it expires.
   Rotating `SESSION_SECRET` invalidates all sessions immediately.
-- Table links are signed, so the table number cannot be edited, but anyone
-  holding a photo of a table's QR can still order to that table. For
-  production, add a rotating table code or waiter confirmation.
+- Table links are signed, so the table number cannot be edited, and
+  ordering needs a staff-opened session that payment closes — but while
+  a session is open, anyone holding a photo of that table's QR can
+  still order to it. Staff should close the session if a table is left
+  unattended. The public demo Table 5 QR (disable with
+  `DEMO_QR_ENABLED=false`) auto-opens its session for anyone who loads
+  the home page, by design, for trying the demo.
 - No inventory, table reservations, or multi-restaurant support.

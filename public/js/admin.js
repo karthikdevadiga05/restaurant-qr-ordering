@@ -83,17 +83,35 @@ async function loadDashboard() {
   $('tab-dashboard').innerHTML = `<div class="table-grid">${data.tables.map((t) => `
     <article class="table-card ${t.occupied ? 'occupied' : ''}">
       <div class="row"><strong>Table ${t.table}</strong>
-        <span class="status-pill ${t.occupied ? 'preparing' : 'served'}">${t.occupied ? 'Occupied' : 'Free'}</span></div>
+        <span class="status-pill ${t.sessionOpen ? (t.occupied ? 'preparing' : 'served') : 'closed'}">${t.sessionOpen ? (t.occupied ? 'Open · Occupied' : 'Open') : 'Closed'}</span></div>
       ${t.occupied ? `
         <ul>${t.orders.flatMap((o) => o.items.map((i) =>
           `<li>${i.qty} × ${i.name} <span class="muted">(#${o.id} ${o.status})</span></li>`)).join('')}</ul>
-        <div class="row"><strong>Running total</strong><strong>${inr(t.runningTotal)}</strong></div>
-        <button class="primary small" data-bill="${t.table}" style="margin-top:10px">Generate bill</button>`
-      : '<p class="muted">No orders yet.</p>'}
+        <div class="row"><strong>Running total</strong><strong>${inr(t.runningTotal)}</strong></div>`
+      : `<p class="muted">${t.sessionOpen ? 'Open — waiting for the first order.' : 'Closed — open the table when guests sit down.'}</p>`}
+      <div class="row" style="margin-top:10px;justify-content:flex-start;flex-wrap:wrap">
+        ${t.occupied ? `<button class="primary small" data-bill="${t.table}">Generate bill</button>` : ''}
+        ${t.sessionOpen
+          ? `<button class="ghost small" data-close-session="${t.table}">Close session</button>`
+          : `<button class="primary small" data-open-session="${t.table}">Open Table</button>`}
+      </div>
     </article>`).join('')}</div>`;
 
   document.querySelectorAll('[data-bill]').forEach((btn) => {
     btn.onclick = () => generateBill(Number(btn.dataset.bill));
+  });
+  document.querySelectorAll('[data-open-session]').forEach((btn) => {
+    btn.onclick = async () => {
+      await api(`/api/admin/tables/${btn.dataset.openSession}/session/open`, { method: 'POST', body: '{}' });
+      loadDashboard();
+    };
+  });
+  document.querySelectorAll('[data-close-session]').forEach((btn) => {
+    btn.onclick = async () => {
+      if (!confirm(`Close Table ${btn.dataset.closeSession}? Customers will not be able to order until it is opened again. Unpaid orders can still be billed.`)) return;
+      await api(`/api/admin/tables/${btn.dataset.closeSession}/session/close`, { method: 'POST', body: '{}' });
+      loadDashboard();
+    };
   });
 }
 
