@@ -23,7 +23,23 @@
   <section id="session-ended" hidden>
     <h2 class="cat">Session ended</h2>
     <p>Please ask a waiter to open your table. Once it is open, this
-       page will show the menu automatically — no need to scan again.</p>
+       page will show the menu automatically — no need to scan again.
+       The waiter will also give you a 4-digit PIN for ordering.</p>
+  </section>
+
+  <section id="pin-box" class="pin-box" hidden>
+    <h2 class="cat">Table PIN</h2>
+    <p class="muted">Enter the 4-digit PIN your waiter gave you. It is
+       remembered on this phone for this table session only, so you
+       enter it once — a new group at this table gets a new PIN.</p>
+    <div class="pin-row">
+      <input id="pin" inputmode="numeric" autocomplete="one-time-code"
+             pattern="[0-9]{4}" maxlength="4" placeholder="4-digit PIN"
+             aria-label="4-digit table PIN">
+      <span id="pin-saved" class="muted" hidden>PIN saved for this session.
+        <button type="button" class="ghost small" id="pin-change">Change PIN</button>
+      </span>
+    </div>
   </section>
 
   <div id="menu"></div>

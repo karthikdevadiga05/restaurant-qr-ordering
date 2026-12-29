@@ -19,6 +19,11 @@ function publicBaseUrl() {
 
 const tableSecret = process.env.TABLE_SECRET || 'demo-table-secret-change-me';
 
+function positiveInt(value, fallback) {
+  const n = Number(value);
+  return Number.isInteger(n) && n > 0 ? n : fallback;
+}
+
 module.exports = {
   port: Number(process.env.PORT) || 3000,
   adminUser: process.env.ADMIN_USER || 'admin',
@@ -41,11 +46,17 @@ module.exports = {
   // JSON-file location override (tests); unset = data/db.json.
   dbPath: process.env.DB_PATH || '',
   // Public demo Table 5 QR on the home page. Loading it auto-opens the
-  // demo table's session so visitors can always try ordering. Set
-  // DEMO_QR_ENABLED=false in a real restaurant, where every table —
-  // including Table 5 — should only open from the admin dashboard.
+  // demo table's session (and shows its guest PIN) so visitors can
+  // always try ordering. Set DEMO_QR_ENABLED=false in a real
+  // restaurant, where every table — including Table 5 — should only
+  // open from the admin dashboard and its PIN stays waiter-only.
   demoQrEnabled: !['false', '0', 'no'].includes(
     String(process.env.DEMO_QR_ENABLED || 'true').toLowerCase()),
+  // Guest-PIN guessing guard: after this many wrong PINs for a table
+  // session, PIN ordering locks for this many seconds. Staff can
+  // close + reopen the table to issue a fresh PIN immediately.
+  pinMaxAttempts: positiveInt(process.env.PIN_MAX_ATTEMPTS, 5),
+  pinLockSeconds: positiveInt(process.env.PIN_LOCK_SECONDS, 120),
   upiId: process.env.UPI_ID || 'manipalrasoi@okhdfcbank',
   restaurantName: process.env.RESTAURANT_NAME || 'Manipal Rasoi',
   gstPercent: Number(process.env.GST_PERCENT ?? 5),

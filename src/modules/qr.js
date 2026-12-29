@@ -51,12 +51,15 @@ router.get('/qr', auth.requireAdmin, wrap(async (req, res) => {
 // restaurant each table keeps its own printed QR (admin module above);
 // this public one exists only so visitors can try the flow.
 //
-// Demo table vs table sessions: loading the demo QR/link auto-opens the
-// demo table's session, so the public demo keeps working after a demo
-// bill is paid and the session auto-closes — the next visitor who loads
-// the home page reopens it. A previous guest reopening only their old
-// order link (without the home page) still sees "Session ended". In a
-// real restaurant set DEMO_QR_ENABLED=false: these endpoints then 404
+// Demo table vs table sessions + guest PIN: loading the demo QR/link
+// auto-opens the demo table's session, and /api/demo-table returns its
+// current guest PIN so the home page can display it — otherwise the
+// public demo could not order at all. After a demo bill is paid the
+// session and PIN die; the next visitor who loads the home page gets
+// a fresh session and PIN. A previous guest reopening only their old
+// order link (without the home page) still sees "Session ended", and
+// their old PIN is rejected. In a real restaurant set
+// DEMO_QR_ENABLED=false: these endpoints then 404 (no PIN is exposed)
 // and Table 5 opens only from the admin dashboard like every table.
 const DEMO_TABLE = 5;
 const publicRouter = express.Router();
@@ -66,16 +69,23 @@ function demoUrl(req) {
 }
 
 async function openDemoSession() {
-  await store.mutate((db) => tableSessions.open(db, DEMO_TABLE));
+  return store.mutate((db) => {
+    const session = tableSessions.open(db, DEMO_TABLE);
+    return {
+      sessionId: session.id,
+      pin: tableSessions.currentPin(db, DEMO_TABLE),
+    };
+  });
 }
 
 // The signed demo link itself (home page uses it as the QR's tap target
-// for visitors who are already on their phone).
+// for visitors who are already on their phone), plus the demo
+// session's guest PIN for the home page to display.
 publicRouter.get('/demo-table', wrap(async (req, res) => {
   if (!config.demoQrEnabled) return res.status(404).json({ error: 'Not found' });
-  await openDemoSession();
+  const { sessionId, pin } = await openDemoSession();
   res.set('Cache-Control', 'no-store');
-  return res.json({ table: DEMO_TABLE, url: demoUrl(req) });
+  return res.json({ table: DEMO_TABLE, url: demoUrl(req), sessionId, pin });
 }));
 
 // Scannable PNG of the same signed link, generated per request so the

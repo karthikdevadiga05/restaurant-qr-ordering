@@ -84,11 +84,17 @@ async function loadDashboard() {
     <article class="table-card ${t.occupied ? 'occupied' : ''}">
       <div class="row"><strong>Table ${t.table}</strong>
         <span class="status-pill ${t.sessionOpen ? (t.occupied ? 'preparing' : 'served') : 'closed'}">${t.sessionOpen ? (t.occupied ? 'Open · Occupied' : 'Open') : 'Closed'}</span></div>
+      ${t.sessionOpen && t.session && t.session.pin ? `
+        <p class="guest-pin">Guest PIN <strong>${t.session.pin}</strong>
+          <span class="muted">— tell the guests at this table</span></p>
+        ${t.session.pinLockedUntil && new Date(t.session.pinLockedUntil) > new Date()
+          ? `<p class="error">PIN locked after wrong attempts until ${new Date(t.session.pinLockedUntil).toLocaleTimeString('en-IN')} — close + reopen for a fresh PIN if guests are waiting.</p>` : ''}`
+      : ''}
       ${t.occupied ? `
         <ul>${t.orders.flatMap((o) => o.items.map((i) =>
           `<li>${i.qty} × ${i.name} <span class="muted">(#${o.id} ${o.status})</span></li>`)).join('')}</ul>
         <div class="row"><strong>Running total</strong><strong>${inr(t.runningTotal)}</strong></div>`
-      : `<p class="muted">${t.sessionOpen ? 'Open — waiting for the first order.' : 'Closed — open the table when guests sit down.'}</p>`}
+      : `<p class="muted">${t.sessionOpen ? 'Open — waiting for the first order.' : 'Closed — open the table when guests sit down; you will get a guest PIN to tell them.'}</p>`}
       <div class="row" style="margin-top:10px;justify-content:flex-start;flex-wrap:wrap">
         ${t.occupied ? `<button class="primary small" data-bill="${t.table}">Generate bill</button>` : ''}
         ${t.sessionOpen
@@ -108,7 +114,7 @@ async function loadDashboard() {
   });
   document.querySelectorAll('[data-close-session]').forEach((btn) => {
     btn.onclick = async () => {
-      if (!confirm(`Close Table ${btn.dataset.closeSession}? Customers will not be able to order until it is opened again. Unpaid orders can still be billed.`)) return;
+      if (!confirm(`Close Table ${btn.dataset.closeSession}? Its guest PIN stops working and customers cannot order until it is opened again with a new PIN. Unpaid orders can still be billed.`)) return;
       await api(`/api/admin/tables/${btn.dataset.closeSession}/session/close`, { method: 'POST', body: '{}' });
       loadDashboard();
     };

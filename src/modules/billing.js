@@ -4,8 +4,9 @@
 // Admin generates a bill for a table from all its unpaid orders, prints it
 // (80mm thermal layout in the frontend), and the printed bill carries a UPI
 // QR with the exact amount pre-filled. Marking the bill paid frees the
-// table and closes its ordering session, so the guests' link (or a photo
-// of the QR) cannot place another order afterwards.
+// table, closes its ordering session and kills its guest PIN, so the
+// guests' link (or a photo of the QR, even with the old PIN) cannot
+// place another order onto the next group's bill.
 
 const express = require('express');
 const QRCode = require('qrcode');
@@ -72,9 +73,10 @@ router.post('/tables/:table/bill', auth.requireAdmin, wrap(async (req, res) => {
 }));
 
 // Mark a bill paid: its orders become paid, the table shows free again,
-// and its session closes — unless newer unpaid orders were placed after
-// this bill was generated, in which case the guests are clearly still
-// ordering and the session stays open for the next bill.
+// and its session closes (guest PIN killed) — unless newer unpaid
+// orders were placed after this bill was generated, in which case the
+// guests are clearly still ordering and the session + PIN stay open
+// for the next bill.
 router.post('/bills/:id/pay', auth.requireAdmin, wrap(async (req, res) => {
   const id = Number(req.params.id);
   const method = String((req.body && req.body.method) || 'UPI').slice(0, 30);

@@ -4,7 +4,10 @@
 // so editing the table number in the URL does not work.
 // No login — browse, pick quantities, send to kitchen, watch status.
 // Ordering also needs the table's session open (staff open it; paying
-// the bill closes it). When closed this page shows "Session ended" and
+// the bill closes it) plus that session's 4-digit guest PIN from the
+// waiter. The PIN is remembered in localStorage keyed by session id,
+// so it is entered once per session and a later group's new PIN is
+// asked for again. When closed this page shows "Session ended" and
 // the 5s status poll flips it back to the menu once a waiter reopens.
 
 const params = new URLSearchParams(location.search);
@@ -13,26 +16,63 @@ const sig = params.get('sig') || '';
 const cart = new Map(); // dishId -> qty
 let dishes = [];
 let sessionOpen = null; // null = not known yet
+let sessionId = null; // current table session; PIN is stored per session
 
 const $ = (id) => document.getElementById(id);
 const inr = (n) => '₹' + n.toLocaleString('en-IN');
 
-function applySession(open) {
-  if (typeof open !== 'boolean' || open === sessionOpen) return;
+function pinKey(id) { return `restaurant-pin:${table}:${id}`; }
+
+function storedPin() {
+  if (!sessionId) return '';
+  try { return localStorage.getItem(pinKey(sessionId)) || ''; } catch { return ''; }
+}
+
+function rememberPin(pin) {
+  if (!sessionId) return;
+  try {
+    if (pin) localStorage.setItem(pinKey(sessionId), pin);
+    else localStorage.removeItem(pinKey(sessionId));
+  } catch { /* private mode: PIN just is not remembered */ }
+}
+
+// Show the PIN box while the session is open; prefill from this
+// session's remembered PIN so returning guests are not asked again.
+function renderPinBox() {
+  const open = sessionOpen === true;
+  $('pin-box').hidden = !open;
+  if (!open) return;
+  const saved = storedPin();
+  if (saved && document.activeElement !== $('pin')) $('pin').value = saved;
+  $('pin-saved').hidden = !saved;
+}
+
+function applySession(open, id) {
+  if (typeof open !== 'boolean') return;
+  const idChanged = id !== undefined && id !== null && id !== sessionId;
+  if (open === sessionOpen && !idChanged) return;
   const wasOpen = sessionOpen;
+  const oldSessionId = sessionId;
   sessionOpen = open;
+  if (id !== undefined) sessionId = id;
   $('session-ended').hidden = open;
   $('menu').hidden = !open;
   $('cartbar').hidden = !open;
-  if (!open && wasOpen) {
-    // Session closed under us (bill paid): drop any unsent cart so a
-    // reopened table starts clean.
+  if ((!open && wasOpen) || (open && wasOpen && idChanged)) {
+    // Session closed under us (bill paid), or a new session/PIN
+    // replaced it between polls: drop the unsent cart and the old
+    // session's remembered PIN so the next group starts clean.
     cart.clear();
     for (const d of dishes) {
       const el = document.getElementById('qty-' + d.id);
       if (el) el.textContent = '0';
     }
+    if (oldSessionId) {
+      try { localStorage.removeItem(pinKey(oldSessionId)); } catch { /* ignore */ }
+    }
+    $('pin').value = '';
   }
+  renderPinBox();
   renderCart();
 }
 
@@ -54,7 +94,7 @@ async function loadMenu() {
     return;
   }
   const data = await res.json();
-  applySession(data.sessionOpen);
+  applySession(data.sessionOpen, data.sessionId);
   dishes = data.dishes;
   $('restaurant').textContent = data.restaurant;
   document.title = `${data.restaurant} — Table ${table}`;
@@ -114,7 +154,8 @@ function renderCart() {
   }
   $('cart-summary').textContent = count ? `${count} item${count > 1 ? 's' : ''} selected` : 'Cart is empty';
   $('cart-total').textContent = count ? inr(total) : '';
-  $('send').disabled = count === 0 || sessionOpen === false;
+  $('send').disabled = count === 0 || sessionOpen === false ||
+    !/^\d{4}$/.test($('pin').value.trim());
 }
 
 async function sendOrder() {
@@ -129,11 +170,23 @@ async function sendOrder() {
         table,
         sig,
         items: [...cart].map(([dishId, qty]) => ({ dishId, qty })),
+        pin: $('pin').value.trim(),
         note: $('note').value.trim(),
       }),
     });
     const data = await res.json();
-    if (!res.ok) throw new Error(data.error || 'Could not send order');
+    if (!res.ok) {
+      // Wrong/expired PIN: forget the remembered one and ask again.
+      if (res.status === 403 && /PIN/.test(data.error || '')) {
+        rememberPin('');
+        $('pin').value = '';
+        renderPinBox();
+        $('pin').focus();
+      }
+      throw new Error(data.error || 'Could not send order');
+    }
+    rememberPin($('pin').value.trim()); // correct PIN: ask only once
+    renderPinBox();
     cart.clear();
     $('note').value = '';
     for (const d of dishes) {
@@ -157,7 +210,7 @@ async function loadStatus() {
   const res = await fetch(`/api/order-status?table=${table}&sig=${encodeURIComponent(sig)}`);
   if (!res.ok) return;
   const data = await res.json();
-  applySession(data.sessionOpen);
+  applySession(data.sessionOpen, data.sessionId);
   $('status-section').hidden = data.orders.length === 0;
   $('status-list').innerHTML = data.orders.map((o) => `
     <div class="order-box">
@@ -176,6 +229,17 @@ async function init() {
   }
   $('table-badge').textContent = `Table ${table}`;
   $('send').onclick = sendOrder;
+  $('pin').addEventListener('input', () => {
+    $('pin').value = $('pin').value.replace(/\D/g, '').slice(0, 4);
+    renderCart();
+  });
+  $('pin-change').onclick = () => {
+    rememberPin('');
+    $('pin').value = '';
+    renderPinBox();
+    renderCart();
+    $('pin').focus();
+  };
   await loadMenu();
   await loadStatus();
   setInterval(loadStatus, 5000); // kitchen status updates appear here

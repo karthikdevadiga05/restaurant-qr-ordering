@@ -71,3 +71,9 @@ dialog::backdrop { background: rgba(0,0,0,.45); }
   #print-area { position: absolute; left: 0; top: 0; width: 80mm; }
   @page { size: 80mm auto; margin: 4mm; }
 }
+
+.pin-box { background: #fff; border: 1px solid #e7ded2; border-radius: 12px; padding: 4px 16px 16px; margin-top: 18px; }
+.pin-row { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+.pin-row input { width: 160px; font-size: 20px; font-weight: 700; letter-spacing: 6px; text-align: center; }
+.guest-pin { font-size: 16px; margin: 10px 0; }
+.guest-pin strong { font-size: 22px; letter-spacing: 4px; color: #7c2d12; }

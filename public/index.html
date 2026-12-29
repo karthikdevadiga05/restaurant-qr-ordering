@@ -18,6 +18,8 @@
            alt="QR code for demo Table 5 — scan to open its menu and try ordering">
     </a>
     <p class="demo-qr-caption"><strong>Demo Table 5</strong> — scan with your phone camera or Google Lens.</p>
+    <p class="guest-pin" id="demo-pin" hidden>Demo PIN <strong id="demo-pin-value"></strong>
+      <span class="muted">— enter this on the order page (in a real restaurant the waiter tells you the PIN)</span></p>
     <p class="muted">Already on your phone? Tap the QR code to open the demo menu.
       In a real restaurant, each table has its own printed QR code — this public
       one is only for trying the demo.</p>
@@ -27,11 +29,19 @@
   <p class="muted">Table links are signed, so a customer menu only opens from that table's QR code — print the stands from the admin dashboard's Table QR tab.</p>
 </main>
 <script>
-  // Point the QR's tap target at the same signed demo link it encodes.
+  // Point the QR's tap target at the same signed demo link it encodes,
+  // and show the demo session's current guest PIN. If the demo is
+  // disabled (real restaurant), hide the whole demo section.
   fetch('/api/demo-table')
-    .then((r) => r.json())
-    .then(({ url }) => { document.getElementById('demo-qr-link').href = url; })
-    .catch(() => { /* QR image still scans fine without the tap target */ });
+    .then((r) => { if (!r.ok) throw new Error('demo disabled'); return r.json(); })
+    .then(({ url, pin }) => {
+      document.getElementById('demo-qr-link').href = url;
+      if (pin) {
+        document.getElementById('demo-pin-value').textContent = pin;
+        document.getElementById('demo-pin').hidden = false;
+      }
+    })
+    .catch(() => { document.querySelector('.demo-qr').hidden = true; });
 </script>
 </body>
 </html>

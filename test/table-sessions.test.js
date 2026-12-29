@@ -1,9 +1,9 @@
 'use strict';
 
-// Table-session behaviour, end to end over HTTP against a throwaway
-// JSON-file DB seeded in the OLD shape (no tableSessions field), which
-// also covers the migration: unpaid-order tables start open, the rest
-// closed. Run with: npm test
+// Table-session + guest-PIN behaviour, end to end over HTTP against a
+// throwaway JSON-file DB seeded in the OLD shape (no tableSessions
+// field), which also covers the migration: unpaid-order tables start
+// open (and gain a PIN), the rest closed. Run with: npm test
 
 const { test, before, after } = require('node:test');
 const assert = require('node:assert');
@@ -46,10 +46,30 @@ async function login(user, password) {
   return headers.get('set-cookie').split(';')[0];
 }
 
-function order(table, signature = sig(table)) {
+// Order with an explicit PIN (undefined = send no PIN at all).
+function orderWithPin(table, pin, signature = sig(table)) {
   return req('POST', '/api/orders', {
-    body: { table, sig: signature, items: [{ dishId: 'dosa', qty: 1 }] },
+    body: {
+      table, sig: signature,
+      ...(pin === undefined ? {} : { pin }),
+      items: [{ dishId: 'dosa', qty: 1 }],
+    },
   });
+}
+
+async function dashboardPin(n) {
+  const t = await dashboardTable(n);
+  return t.session && t.session.pin;
+}
+
+// Order the way a seated guest does: with the session's current PIN,
+// read from the admin dashboard as the waiter would.
+async function order(table, signature = sig(table)) {
+  return orderWithPin(table, await dashboardPin(table), signature);
+}
+
+function wrongPin(pin) {
+  return String((Number(pin) + 1) % 10000).padStart(4, '0');
 }
 
 async function dashboardTable(n) {
@@ -103,11 +123,14 @@ after(() => {
   if (tmpDir) fs.rmSync(tmpDir, { recursive: true, force: true });
 });
 
-test('migration: unpaid table open, paid/empty tables closed', async () => {
-  assert.equal((await dashboardTable(2)).sessionOpen, true);
+test('migration: unpaid table open with a PIN, paid/empty tables closed', async () => {
+  const t2 = await dashboardTable(2);
+  assert.equal(t2.sessionOpen, true);
+  assert.match(t2.session.pin, /^\d{4}$/); // existing open session gained a PIN
   assert.equal((await dashboardTable(3)).sessionOpen, false);
+  assert.equal((await dashboardTable(3)).session.pin, null);
   assert.equal((await dashboardTable(1)).sessionOpen, false);
-  // Mid-meal table can add more orders in the same session.
+  // Mid-meal table can add more orders in the same session, with PIN.
   assert.equal((await order(2)).status, 201);
 });
 
@@ -123,6 +146,11 @@ test('closed table cannot order (409), open table can, add-more works', async ()
     { body: {}, cookie: adminCookie });
   assert.equal(opened.status, 200);
   assert.equal(opened.data.sessionOpen, true);
+  assert.match(opened.data.session.pin, /^\d{4}$/);
+  // Re-opening an open table is idempotent: same session, same PIN.
+  const reopened = await req('POST', '/api/admin/tables/1/session/open',
+    { body: {}, cookie: adminCookie });
+  assert.equal(reopened.data.session.pin, opened.data.session.pin);
 
   assert.equal((await order(1)).status, 201);
   assert.equal((await order(1)).status, 201); // second round, same session
@@ -131,7 +159,8 @@ test('closed table cannot order (409), open table can, add-more works', async ()
   assert.equal(status.data.orders.length, 2);
 });
 
-test('paying the bill closes the session; reopening allows ordering again', async () => {
+test('paying closes session + kills PIN; reopening mints a different PIN', async () => {
+  const oldPin = await dashboardPin(1);
   const billRes = await req('POST', '/api/admin/tables/1/bill',
     { body: {}, cookie: adminCookie });
   assert.equal(billRes.status, 201);
@@ -145,8 +174,16 @@ test('paying the bill closes the session; reopening allows ordering again', asyn
   assert.equal(status.data.sessionOpen, false);
   assert.equal((await dashboardTable(1)).sessionOpen, false);
 
-  await req('POST', '/api/admin/tables/1/session/open', { body: {}, cookie: adminCookie });
-  assert.equal((await order(1)).status, 201);
+  const reopened = await req('POST', '/api/admin/tables/1/session/open',
+    { body: {}, cookie: adminCookie });
+  const newPin = reopened.data.session.pin;
+  assert.match(newPin, /^\d{4}$/);
+  assert.notEqual(newPin, oldPin);
+  // Previous guest's PIN (e.g. from a QR photo + overheard PIN) fails.
+  const stale = await orderWithPin(1, oldPin);
+  assert.equal(stale.status, 403);
+  assert.match(stale.data.error, /Wrong PIN/);
+  assert.equal((await orderWithPin(1, newPin)).status, 201);
 });
 
 test('manual close blocks ordering; unpaid orders stay billable', async () => {
@@ -171,26 +208,33 @@ test('newer unpaid orders keep session open when an older bill is paid', async (
   assert.equal((await order(6)).status, 201);
 });
 
-test('demo Table 5: home demo QR auto-opens, pay closes, home reopens', async () => {
+test('demo Table 5: home demo shows PIN, pay kills it, home reopens fresh', async () => {
   assert.equal((await order(5)).status, 409); // closed until demo entry used
   const demo = await req('GET', '/api/demo-table');
   assert.equal(demo.status, 200);
   assert.equal(demo.data.table, 5);
-  assert.equal((await order(5)).status, 201);
+  assert.match(demo.data.pin, /^\d{4}$/); // home page displays this PIN
+  assert.equal(demo.data.pin, await dashboardPin(5));
+  assert.equal((await orderWithPin(5, undefined)).status, 403); // PIN still required
+  assert.equal((await orderWithPin(5, demo.data.pin)).status, 201);
 
   const billRes = await req('POST', '/api/admin/tables/5/bill',
     { body: {}, cookie: adminCookie });
   await req('POST', `/api/admin/bills/${billRes.data.bill.id}/pay`,
     { body: {}, cookie: adminCookie });
-  assert.equal((await order(5)).status, 409); // old link alone stays closed
+  assert.equal((await orderWithPin(5, demo.data.pin)).status, 409); // old link+PIN dead
 
   const png = await fetch(BASE + '/api/demo-qr.png');
   assert.equal(png.status, 200);
-  assert.equal((await order(5)).status, 201); // next demo visitor reopens
+  const demo2 = await req('GET', '/api/demo-table');
+  assert.notEqual(demo2.data.pin, demo.data.pin);
+  assert.equal((await orderWithPin(5, demo.data.pin)).status, 403); // stale PIN
+  assert.equal((await orderWithPin(5, demo2.data.pin)).status, 201);
 });
 
-test('tampered signature still 403, open or closed', async () => {
+test('tampered signature still 403, open or closed, even with PIN', async () => {
   assert.equal((await order(1, sig(2))).status, 403); // table edited in URL
+  assert.equal((await orderWithPin(1, await dashboardPin(1), sig(2))).status, 403);
   assert.equal((await order(3, 'forged')).status, 403);
   const menu = await req('GET', `/api/menu?table=1&sig=${sig(2)}`);
   assert.equal(menu.status, 403);
@@ -206,4 +250,93 @@ test('only admin opens/closes; kitchen and anonymous cannot', async () => {
   // Kitchen queue itself is unchanged.
   assert.equal((await req('GET', '/api/staff/kitchen', { cookie: kitchenCookie })).status, 200);
   assert.equal((await dashboardTable(7)).sessionOpen, false);
+});
+
+test('no PIN and wrong PIN blocked (403); correct PIN works; PIN not in customer APIs', async () => {
+  await req('POST', '/api/admin/tables/8/session/open', { body: {}, cookie: adminCookie });
+  const pin = await dashboardPin(8);
+  assert.match(pin, /^\d{4}$/);
+
+  const noPin = await orderWithPin(8, undefined);
+  assert.equal(noPin.status, 403);
+  assert.match(noPin.data.error, /PIN your waiter gave you/);
+
+  const wrong = await orderWithPin(8, wrongPin(pin));
+  assert.equal(wrong.status, 403);
+  assert.match(wrong.data.error, /Wrong PIN/);
+
+  // Customer APIs expose session id/open state, never PIN or its hash.
+  for (const url of [`/api/menu?table=8&sig=${sig(8)}`,
+                     `/api/order-status?table=8&sig=${sig(8)}`]) {
+    const { status, data } = await req('GET', url);
+    assert.equal(status, 200);
+    assert.equal(data.sessionOpen, true);
+    assert.equal(data.pinRequired, true);
+    assert.ok(Number.isInteger(data.sessionId));
+    assert.ok(!('pin' in data) && !('pinHash' in data));
+    assert.ok(!JSON.stringify(data).includes('pinHash'));
+  }
+
+  assert.equal((await orderWithPin(8, pin)).status, 201);
+  assert.equal((await orderWithPin(8, pin)).status, 201); // add-more, same PIN
+});
+
+test('PIN guessing locks after 5 wrong attempts; reopen issues fresh PIN', async () => {
+  await req('POST', '/api/admin/tables/9/session/open', { body: {}, cookie: adminCookie });
+  const pin = await dashboardPin(9);
+  for (let i = 0; i < 5; i += 1) {
+    assert.equal((await orderWithPin(9, wrongPin(pin))).status, 403);
+  }
+  const locked = await orderWithPin(9, pin); // even the correct PIN waits
+  assert.equal(locked.status, 429);
+  assert.match(locked.data.error, /Too many wrong PIN attempts/);
+  assert.ok(locked.data.retryAfterSeconds > 0);
+
+  // Staff escape hatch: close + reopen mints a fresh, unlocked PIN.
+  await req('POST', '/api/admin/tables/9/session/close', { body: {}, cookie: adminCookie });
+  assert.equal((await dashboardTable(9)).session.pin, null);
+  const reopened = await req('POST', '/api/admin/tables/9/session/open',
+    { body: {}, cookie: adminCookie });
+  assert.notEqual(reopened.data.session.pin, pin);
+  assert.equal((await orderWithPin(9, reopened.data.session.pin)).status, 201);
+});
+
+test('DEMO_QR_ENABLED=false: demo endpoints 404, no PIN exposed, table stays closed', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'qr-nodemo-'));
+  const port = PORT + 1;
+  const srv = spawn(process.execPath, ['src/server.js'], {
+    cwd: path.join(__dirname, '..'),
+    env: {
+      ...process.env, PORT: String(port), TABLE_SECRET: SECRET,
+      SESSION_SECRET: 'test-session-secret', DATABASE_URL: '',
+      DB_PATH: path.join(dir, 'db.json'), DEMO_QR_ENABLED: 'false',
+    },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  try {
+    for (let i = 0; i < 100; i += 1) {
+      try {
+        const res = await fetch(`http://127.0.0.1:${port}/`);
+        if (res.ok) break;
+      } catch { /* not up yet */ }
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    const demo = await fetch(`http://127.0.0.1:${port}/api/demo-table`);
+    assert.equal(demo.status, 404);
+    assert.ok(!(await demo.text()).includes('pin'));
+    const png = await fetch(`http://127.0.0.1:${port}/api/demo-qr.png`);
+    assert.equal(png.status, 404);
+    // Demo table did not auto-open: ordering is still session-closed.
+    const res = await fetch(`http://127.0.0.1:${port}/api/orders`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        table: 5, sig: sig(5), pin: '0000',
+        items: [{ dishId: 'chicken-biryani', qty: 1 }],
+      }),
+    });
+    assert.equal(res.status, 409);
+  } finally {
+    srv.kill();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });

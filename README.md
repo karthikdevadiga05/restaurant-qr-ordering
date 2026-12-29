@@ -12,26 +12,37 @@ table QR usually only shows a menu and a waiter still takes the order.
    URL — or dropping/forging `sig` — is rejected by the server, so orders
    can only land on the table whose QR was scanned.
 2. When guests sit down, staff tap **Open Table** for that table on the
-   admin dashboard. The customer scans the QR with Google Lens or the
-   phone camera; the menu opens already knowing the table — no app
-   install, no login. Ordering only works while the table's session is
-   open: if it is closed, the page shows "Session ended — please ask a
-   waiter to open your table" and updates itself once staff open it.
+   admin dashboard. That mints a fresh 4-digit **guest PIN** for the
+   session, shown on the dashboard for the waiter to tell the guests.
+   The customer scans the QR with Google Lens or the phone camera; the
+   menu opens already knowing the table — no app install, no login —
+   and asks for the PIN once (remembered on that phone for that
+   session only). Ordering only works while the table's session is
+   open and the order carries the session's PIN: if the session is
+   closed, the page shows "Session ended — please ask a waiter to open
+   your table" and updates itself once staff open it. A photo of the
+   QR is therefore not enough to order onto a later group's bill —
+   the photo holder does not know that group's PIN.
 3. Dishes show photo-style cards, price, veg/non-veg mark, spice level and a
    clear portion description ("3 pieces of chicken + 1 boiled egg").
 4. The customer picks quantities, adds a note ("less spicy"), and sends the
    order. It lands instantly in the kitchen queue tagged with the table.
 5. Staff log in with one of two roles. **Admin** sees all tables
-   (session open/closed, free/occupied, items, running total) with
-   **Open Table** / **Close session** controls, billing (printable 80mm
-   bill with a UPI payment QR for the exact amount), menu management and
-   QR stands. Marking a bill paid closes the table's session
-   automatically, so a previous guest reopening the same link — or
-   ordering from a photo of the QR — cannot order again until staff
-   open the table for the next guests. The printed QR never changes,
-   so stands are not reprinted. (If newer unpaid orders were placed
-   after a bill was generated, paying that bill leaves the session
-   open for the next bill.) **Kitchen** has its own login at `/kitchen` and sees only the
+   (session open/closed, guest PIN, free/occupied, items, running
+   total) with **Open Table** / **Close session** controls, billing
+   (printable 80mm bill with a UPI payment QR for the exact amount),
+   menu management and QR stands. Marking a bill paid closes the
+   table's session and kills its PIN automatically; reopening for the
+   next guests mints a different PIN, so a previous guest reopening
+   the same link — or ordering from a photo of the QR, even with the
+   old PIN — cannot order onto the next group's bill. The printed QR
+   never changes, so stands are not reprinted. (If newer unpaid orders
+   were placed after a bill was generated, paying that bill leaves the
+   session and PIN open for the next bill.) Wrong-PIN guessing is
+   throttled: after `PIN_MAX_ATTEMPTS` (default 5) failures, PIN
+   ordering locks for `PIN_LOCK_SECONDS` (default 120); staff can
+   close + reopen the table to issue a fresh PIN immediately.
+   **Kitchen** has its own login at `/kitchen` and sees only the
    order queue, moving tickets Accept → Preparing → Served; every other
    staff API returns 403 for the kitchen role.
 
@@ -49,10 +60,11 @@ Then open:
   fixed demo table only), or use the signed Table 5 demo link printed
   in the server startup log (unsigned `/order?table=5` links are
   rejected). The demo table is the one exception to staff-opened
-  sessions: loading the home-page demo QR/link auto-opens Table 5, so
-  the public demo keeps working after a demo bill is paid. Set
-  `DEMO_QR_ENABLED=false` in a real restaurant so Table 5 also opens
-  only from the admin dashboard.
+  sessions: loading the home-page demo QR/link auto-opens Table 5 and
+  the home page displays its current demo PIN, so the public demo
+  keeps working after a demo bill is paid (fresh session, fresh PIN).
+  Set `DEMO_QR_ENABLED=false` in a real restaurant so Table 5 also
+  opens only from the admin dashboard and no PIN is shown publicly.
 - Admin: http://localhost:3000/admin
 - Kitchen: http://localhost:3000/kitchen
 
@@ -101,7 +113,9 @@ Copy `.env.example` or set these in your hosting dashboard:
 | `GST_PERCENT` | `5` | GST added on the bill |
 | `TABLE_COUNT` | `10` | Number of tables |
 | `BASE_URL` | _(request origin)_ | Public URL baked into table QR codes, e.g. `https://your-restaurant.onrender.com` |
-| `DEMO_QR_ENABLED` | `true` | Public demo Table 5 QR on the home page (auto-opens the demo session). Set `false` in a real restaurant |
+| `DEMO_QR_ENABLED` | `true` | Public demo Table 5 QR + PIN on the home page (auto-opens the demo session). Set `false` in a real restaurant |
+| `PIN_MAX_ATTEMPTS` | `5` | Wrong guest-PIN attempts before PIN ordering locks for that table session |
+| `PIN_LOCK_SECONDS` | `120` | How long PIN ordering stays locked after too many wrong attempts |
 
 ## Data & persistence
 
@@ -123,11 +137,18 @@ Staff login sessions are stateless HMAC-signed cookies
 (`SESSION_SECRET`), so logins work across restarts and serverless
 instances in both modes. Table sessions are part of the state object;
 state saved before they existed migrates automatically on first read
-(tables with unpaid orders start open, the rest closed), in both the
-JSON-file and Postgres backends — no manual migration step.
+(tables with unpaid orders start open, the rest closed), and open
+sessions saved before guest PINs existed gain a PIN the same way, in
+both the JSON-file and Postgres backends — no manual migration step.
+Guest PINs are derived by HMAC (`SESSION_SECRET`) and only their hash
+is stored; the admin API re-derives the PIN to show the waiter, and
+customer APIs never contain it. Rotating `SESSION_SECRET` mid-session
+invalidates open sessions' PINs — close and reopen those tables.
 
-Run the table-session tests (migration, pay-closes, reopen, tampered
-link, role checks) with `npm test`; they use a throwaway temp DB.
+Run the table-session/PIN tests (migration, no/wrong/correct PIN,
+pay-kills-PIN, old PIN after reopen, guessing lock, demo PIN,
+`DEMO_QR_ENABLED=false`, tampered link, role checks) with `npm test`;
+they use a throwaway temp DB.
 
 ## Deployment notes
 
@@ -178,10 +199,12 @@ printed bill's UPI QR covers payment with zero setup.
   the browser cookie, but a copied token stays valid until it expires.
   Rotating `SESSION_SECRET` invalidates all sessions immediately.
 - Table links are signed, so the table number cannot be edited, and
-  ordering needs a staff-opened session that payment closes — but while
-  a session is open, anyone holding a photo of that table's QR can
-  still order to it. Staff should close the session if a table is left
-  unattended. The public demo Table 5 QR (disable with
-  `DEMO_QR_ENABLED=false`) auto-opens its session for anyone who loads
-  the home page, by design, for trying the demo.
+  ordering needs a staff-opened session plus that session's guest PIN,
+  which payment kills — a photo of the QR alone cannot order onto a
+  later group's bill. The PIN is shared by everyone at the table, so
+  anyone the guests tell it to can order until the bill is paid; staff
+  should close the session if a table is left unattended. The public
+  demo Table 5 QR + PIN (disable with `DEMO_QR_ENABLED=false`)
+  auto-opens its session for anyone who loads the home page, by
+  design, for trying the demo.
 - No inventory, table reservations, or multi-restaurant support.
